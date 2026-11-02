@@ -1213,6 +1213,16 @@ private struct VBridgeLiveActivityWidget: Widget {
 
     @ViewBuilder
     private func networkDetails(_ state: VBridgeVPNLiveActivityAttributes.ContentState) -> some View {
+        HStack(spacing: 6) {
+            Label(state.downloadSpeedText ?? "DL --", systemImage: "arrow.down")
+            Spacer(minLength: 4)
+            Label(state.uploadSpeedText ?? "UL --", systemImage: "arrow.up")
+        }
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .accessibilityHint("Last measured download and upload speed")
         if state.ispName != nil || state.ipAddress != nil {
             HStack(spacing: 6) {
                 Label(state.ispName ?? "Public IP", systemImage: "globe")

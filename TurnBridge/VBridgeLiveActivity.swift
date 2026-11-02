@@ -241,6 +241,9 @@ enum VBridgeWidgetSnapshotStore {
 enum VBridgeLiveActivityStore {
     private static let snapshotKey = "vbridge.live.activity.snapshot"
     private static let telemetryKey = "vbridge.runtime.connection.telemetry"
+    // Logs arrive from multiple transport threads. Serialize read/modify/write
+    // within this process so a progress update cannot erase a speed result.
+    private static let snapshotLock = NSRecursiveLock()
 
     // Only the provider writes this record. UI status changes must not erase
     // the actual worker count when an on-demand tunnel changes networks.
@@ -260,10 +263,6 @@ enum VBridgeLiveActivityStore {
         let previous = load()?.content
         guard previous?.activeConnections != active || previous?.totalConnections != total || previous?.phase != .connected else { return }
         update(phase: .connected, activeConnections: active, totalConnections: total)
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(rawValue: "com.prodject.vbridge.live-routing.changed" as CFString), nil, nil, true
-        )
     }
 
     static func clearConnectionTelemetry() {
@@ -291,11 +290,15 @@ enum VBridgeLiveActivityStore {
     }
 
     static func load() -> VBridgeLiveActivitySnapshot? {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
         guard let data = defaults.data(forKey: snapshotKey) else { return nil }
         return try? decoder.decode(VBridgeLiveActivitySnapshot.self, from: data)
     }
 
     static func save(_ incoming: VBridgeLiveActivitySnapshot) {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
         var snapshot = incoming
         let previous = load()
         if snapshot.content.phase.isActiveSession {
@@ -339,6 +342,14 @@ enum VBridgeLiveActivityStore {
             )
         }
         reloadWidgetTimelinesIfAvailable()
+        // App Group storage and widget reloads do not publish ActivityKit
+        // content. Forward speed/progress writes too, not only routing changes.
+        // This is a UI notification; it must never start or repair the tunnel.
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(rawValue: "com.prodject.vbridge.live-routing.changed" as CFString),
+            nil, nil, true
+        )
     }
 
     static func update(
@@ -357,6 +368,8 @@ enum VBridgeLiveActivityStore {
         trustedWiFiActive: Bool? = nil,
         updatedAt: Date = .now
     ) {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
         var snapshot = load() ?? VBridgeLiveActivitySnapshot(
             profileName: profileName ?? "VBridge",
             content: .init(
@@ -432,16 +445,11 @@ enum VBridgeLiveActivityStore {
         if let trustedWiFiActive { snapshot.content.trustedWiFiActive = trustedWiFiActive }
         snapshot.content.updatedAt = updatedAt
         save(snapshot)
-        if bypassEnabled != nil || trustedWiFiActive != nil {
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDarwinNotifyCenter(),
-                CFNotificationName(rawValue: "com.prodject.vbridge.live-routing.changed" as CFString),
-                nil, nil, true
-            )
-        }
     }
 
     static func clear() {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
         defaults.removeObject(forKey: snapshotKey)
         defaults.synchronize()
         if LiveActivitySharedStore.appGroupID() != nil {

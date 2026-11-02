@@ -1613,28 +1613,19 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private var connectionTelemetryTimer: DispatchSourceTimer?
     private var connectionTelemetryTarget = 1
-    private var lastRuntimeTickAt: Date?
 
     private func startConnectionTelemetry() {
         connectionTelemetryTimer?.cancel()
-        lastRuntimeTickAt = Date()
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now(), repeating: 2, leeway: .milliseconds(250))
         timer.setEventHandler { [weak self] in
             guard let self, self.vbridgeTunnelHandle >= 0,
                   let pointer = VBridgeWGGetStats(self.vbridgeTunnelHandle) else { return }
             defer { VBridgeWGFreeCString(pointer) }
-            let now = Date()
-            if let previousTick = self.lastRuntimeTickAt,
-               now.timeIntervalSince(previousTick) > 30,
-               self.usesProxyLifecycleHooks {
-                // A wall-clock gap detects freeze/thaw even if iOS omits wake().
-                // Probe existing connections first; don't churn valid TURN
-                // allocations just because the phone was idle or locked.
-                SharedLogger.info("Runtime resumed after a long scheduling gap; checking transport health", source: .tunnel)
-                VBridgeWGWakeHealthCheck(self.vbridgeTunnelHandle)
-            }
-            self.lastRuntimeTickAt = now
+            // Telemetry is read-only. A delayed timer also occurs during normal
+            // background scheduling and is not evidence of a broken transport.
+            // Recovery belongs to wake()/the transport's own watchdog, never
+            // to the Live Activity polling interval.
             let data = Data(String(cString: pointer).utf8)
             guard let stats = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let active = (stats["active_conns"] ?? stats["active_workers"]) as? Int else { return }
