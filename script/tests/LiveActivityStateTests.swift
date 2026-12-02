@@ -15,3 +15,12 @@ VBridgeLiveActivityStore.update(phase:.disconnected)
 precondition(VBridgeLiveActivityStore.load()!.content.downloadSpeedMbps == nil)
 VBridgeLiveActivityStore.clear()
 print("PASS: concurrent progress updates preserve measured speeds; formatting; disconnect clears telemetry")
+
+// App-process intents must still hand work to the UI without an App Group.
+precondition(PendingShortcutActionStore.isAvailable)
+for action in [PendingShortcutAction.connect, .disconnect, .reconnect, .toggle] {
+    PendingShortcutActionStore.store(action)
+    precondition(PendingShortcutActionStore.consume() == action)
+    precondition(PendingShortcutActionStore.consume() == nil)
+}
+print("PASS: pending control actions survive without shared App Group storage")

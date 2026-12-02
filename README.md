@@ -184,11 +184,13 @@ account bootstrap without an anonymous fallback. TURN slots use distinct
 relays because refreshing an account token does not create another relay quota;
 if relays run out, add a different VK call or lower Connections.
 
-The session is stored in the app Keychain. iOS passes it in transient VPN start
-options; provider preferences contain only the account-mode flag. Therefore an
-iOS account-mode tunnel must be started from VBridge; an extension restart
-without those options requires reopening the app. macOS passes it to the local
-privileged helper. Raw cookies and access tokens are excluded from diagnostics.
+The session is stored in the app Keychain. On the first iOS connection, VBridge
+passes it in transient VPN start options. The extension saves its own protected
+Keychain copy for subsequent system VPN starts, without requiring an App Group.
+VPN preferences contain only an authorization identifier, never the cookie.
+Expired or revoked sessions require signing in again. macOS passes the session
+to the local privileged helper. Raw cookies and access tokens are excluded from
+diagnostics.
 
 CSQTT 2.5 also starts without an App Group: the app obtains TURN credentials
 before starting the VPN and passes all relay addresses in the VPN preferences.
@@ -274,6 +276,39 @@ VBridge includes two widget sizes:
 
 The app also exposes Shortcuts actions so you can connect, disconnect, or toggle the VPN from the Shortcuts app or Control Center shortcuts.
 
+## macOS network ownership
+
+The physical default stays intact, and only the helper's two IPv4 /1 routes
+capture traffic. WireGuard transports wait for a successful end-to-end
+handshake first; CSQTT waits for its authenticated configuration/bootstrap.
+
+Every resolved TURN/VK/captcha destination is pinned before dialing, including
+new relays after a network change. Incoming SSH sessions and physical DNS
+servers are preserved. The helper has its own Go DNS resolver, so an existing
+local DNS forwarder cannot create a bootstrap dependency on the VPN. System
+DNS settings and IPv6 routes remain unchanged; this does not add DNS/IPv6 leak
+prevention. IPv4 physical gateways are supported; a default through another
+VPN or without an IPv4 gateway is refused rather than rewritten.
+
+Installer scripts do not sweep utun interfaces or reconstruct default routes.
+The helper atomically journals owned changes before mutation, serializes
+sessions with a process lock, and checks route ownership before cleanup.
+Failed undo records remain for retry. Crash recovery never deletes routes by
+an old utun number that another VPN may have reused. The uninstaller uses the
+current helper's cleanup mode and keeps state if cleanup fails. Older helpers
+without that interface require an update before their recorded state can be
+cleaned safely.
+
+The release workflow publishes the IPA as a non-draft pre-release and attaches
+the DMG when its parallel build finishes. Both uploads verify the release state
+and the presence of the uploaded file.
+Additional CSQTT/network checks are available through the scripts under
+`script/` and Go tests under `pkg/netguard`; they do not add release jobs.
+The final real-server, sleep/handover and concurrent-VPN checks still require
+a device/VPS; automated mocks do not establish live-network stability.
+Implementation/source comparison: `pkg/netguard/UPSTREAM.md` under
+`wireguard-apple/Sources/WireGuardKitGo`. iOS continues to use Network Extension.
+
 ## Support VBridge
 
 **Crypto:**
@@ -312,39 +347,3 @@ This project was made possible thanks to the work of the open-source community. 
 * [proxy-turn-vk-android](https://github.com/amurcanov/proxy-turn-vk-android) — Licensed under the GPL-3.0.
 * [proxy-turn-vk-android-server-fix](https://github.com/michaillepichow/proxy-turn-vk-android-server-fix) — Licensed under the GPL-3.0.
 * [WDTT-Plus](https://github.com/Ivan4537/WDTT-Plus) — Source reference for the migrated WDTT server-management model, admin flows, and client transfer/share compatibility.
-
-## macOS network ownership
-
-The macOS helper follows the networking principles of
-[vk-turn-proxy-console](https://github.com/anton48/vk-turn-proxy-ios/tree/0fddeef5b70044a0cf9bcd9fe093edfc4956d8c6/tools/vk-turn-proxy-console):
-the physical default stays intact, and only the helper's two IPv4 /1 routes
-capture traffic. WireGuard transports wait for a successful end-to-end
-handshake first; CSQTT waits for its authenticated configuration/bootstrap.
-The reference console itself uses SRTP + WireGuard, not CSQTT raw IP.
-
-Every resolved TURN/VK/captcha destination is pinned before dialing, including
-new relays after a network change. Incoming SSH sessions and physical DNS
-servers are preserved. The helper has its own Go DNS resolver, so an existing
-local DNS forwarder cannot create a bootstrap dependency on the VPN. System
-DNS settings and IPv6 routes remain unchanged; this does not add DNS/IPv6 leak
-prevention. IPv4 physical gateways are supported; a default through another
-VPN or without an IPv4 gateway is refused rather than rewritten.
-
-Installer scripts do not sweep utun interfaces or reconstruct default routes.
-The helper atomically journals owned changes before mutation, serializes
-sessions with a process lock, and checks route ownership before cleanup.
-Failed undo records remain for retry. Crash recovery never deletes routes by
-an old utun number that another VPN may have reused. The uninstaller uses the
-current helper's cleanup mode and keeps state if cleanup fails. Older helpers
-without that interface require an update before their recorded state can be
-cleaned safely.
-
-The release workflow publishes the IPA as a non-draft pre-release and attaches
-the DMG when its parallel build finishes. Both uploads verify the release state
-and the presence of the uploaded file.
-Additional CSQTT/network checks are available through the scripts under
-`script/` and Go tests under `pkg/netguard`; they do not add release jobs.
-The final real-server, sleep/handover and concurrent-VPN checks still require
-a device/VPS; automated mocks do not establish live-network stability.
-Implementation/source comparison: `pkg/netguard/UPSTREAM.md` under
-`wireguard-apple/Sources/WireGuardKitGo`. iOS continues to use Network Extension.

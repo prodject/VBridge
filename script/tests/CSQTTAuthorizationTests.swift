@@ -221,6 +221,13 @@ private struct Tests {
         try check(pendingStart.isCancelled, "Repeated cancellation stays cancelled")
         let replacementStart = TunnelStartRequest()
         try check(!replacementStart.isCancelled && pendingStart.isCancelled, "Replacement does not revive old preference callbacks")
+        let cachedSession = ProviderVKSessionStore.Session(authorizationID: "session-a", cookieHeader: "remixsid=test-only", expiry: Date().addingTimeInterval(60))
+        try check(cachedSession.isValid(for: "session-a"), "System restart admits the authorized unexpired provider session")
+        try check(!cachedSession.isValid(for: "session-b"), "Another authorization cannot reuse a stored provider session")
+        try check(!cachedSession.isValid(for: ""), "Logout revokes the provider authorization identifier")
+        try check(!cachedSession.isValid(for: "session-a", now: Date().addingTimeInterval(120)), "System restart rejects an expired provider session")
+        let invalidSession = ProviderVKSessionStore.Session(authorizationID: "session-a", cookieHeader: "remixsid=test\nInjected: header", expiry: Date().addingTimeInterval(60))
+        try check(!invalidSession.isValid(for: "session-a"), "Stored session validation rejects header injection")
         print("CSQTT VK authorization: \(checks) checks passed")
     }
 }

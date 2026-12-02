@@ -245,8 +245,8 @@ enum VBridgeLiveActivityStore {
     // within this process so a progress update cannot erase a speed result.
     private static let snapshotLock = NSRecursiveLock()
 
-    // Only the provider writes this record. UI status changes must not erase
-    // the actual worker count when an on-demand tunnel changes networks.
+    // Written by the provider, or relayed from its IPC reply without App Group.
+    // UI status changes must not erase the actual worker count.
     static func connectionTelemetry() -> (active: Int, total: Int)? {
         guard let values = defaults.dictionary(forKey: telemetryKey),
               let active = values["active"] as? Int,

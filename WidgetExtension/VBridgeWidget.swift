@@ -1183,7 +1183,7 @@ private struct VBridgeLiveActivityWidget: Widget {
             .tint(.red)
             .disabled(context.state.phase == .disconnecting)
 
-            Button(intent: ReconnectVBridgeWidgetIntent()) {
+            Button(intent: ReconnectVBridgeLiveActivityIntent()) {
                 Label("Reconnect", systemImage: "arrow.clockwise")
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)

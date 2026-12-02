@@ -737,12 +737,25 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         activeTransportMode = transportMode
         let useVKCookieAuth = providerConfiguration["useVKCookieAuth"] as? Bool ?? false
         if useVKCookieAuth {
-            guard let header = options?["vkCookieHeader"] as? String, !header.isEmpty,
-                  let expiry = options?["vkCookieExpiry"] as? NSNumber,
-                  expiry.doubleValue > Date().timeIntervalSince1970 else {
+            let authorizationID = providerConfiguration["vbridgeVKAuthorizationID"] as? String
+            let session: ProviderVKSessionStore.Session?
+            if let header = options?["vkCookieHeader"] as? String,
+               let expiry = options?["vkCookieExpiry"] as? NSNumber {
+                let supplied = ProviderVKSessionStore.Session(authorizationID: authorizationID ?? "ephemeral",
+                    cookieHeader: header, expiry: Date(timeIntervalSince1970: expiry.doubleValue))
+                session = supplied.isValid(for: supplied.authorizationID) ? supplied : nil
+                if let session, authorizationID != nil, !ProviderVKSessionStore.save(session) {
+                    SharedLogger.warning("VK session could not be saved in the extension Keychain; system restart will require the app.", source: .tunnel)
+                }
+            } else if options?["vkCookieHeader"] == nil, options?["vkCookieExpiry"] == nil,
+                      let authorizationID {
+                session = ProviderVKSessionStore.load(authorizationID: authorizationID)
+            } else { session = nil }
+            guard let session else {
                 finishStartTunnel(NSError(domain: "VKAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open VBridge and sign in to VK before restarting this tunnel."]), stage: "vk_session_required")
                 return
             }
+            let header = session.cookieHeader
             let calls = (providerConfiguration["vkLink"] as? String ?? "").components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ","))).filter { !$0.isEmpty }
             let json = (try? JSONEncoder().encode(calls)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
             header.withCString { cookie in json.withCString { VBridgeWGSetVKCookieAuth(1, cookie, $0) } }
@@ -1599,6 +1612,30 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let completionHandler = completionHandler else { return }
 
         if let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any] {
+            if request["command"] as? String == "clear_vk_session",
+               let authorizationID = request["authorization_id"] as? String {
+                if ProviderVKSessionStore.load(authorizationID: authorizationID) != nil { ProviderVKSessionStore.clear() }
+                completionHandler(Data("ok".utf8))
+                return
+            }
+            if request["command"] as? String == "get_runtime_status" {
+                DispatchQueue.main.async {
+                    guard self.vbridgeTunnelHandle >= 0,
+                          let pointer = VBridgeWGGetStats(self.vbridgeTunnelHandle) else {
+                        completionHandler(nil)
+                        return
+                    }
+                    defer { VBridgeWGFreeCString(pointer) }
+                    guard var stats = (try? JSONSerialization.jsonObject(with: Data(String(cString: pointer).utf8))) as? [String: Any] else {
+                        completionHandler(nil)
+                        return
+                    }
+                    stats["bypass_enabled"] = self.bypassEnabled
+                    stats["trusted_wifi_active"] = self.trustedWiFiBypass
+                    completionHandler(try? JSONSerialization.data(withJSONObject: stats))
+                }
+                return
+            }
             if request["command"] as? String == "update_trusted_wifi",
                let settings = request["settings"] as? [String: Any] {
                 DispatchQueue.main.async {

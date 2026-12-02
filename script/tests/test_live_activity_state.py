@@ -43,7 +43,9 @@ with tempfile.TemporaryDirectory(prefix="vbridge-live-tests-") as directory:
     subprocess.run([
         "swiftc", "-I", directory, "-L", directory, "-lActivityKit", "-lWidgetKit",
         "-Xlinker", "-rpath", "-Xlinker", directory,
-        str(ROOT / "TurnBridge/VBridgeLiveActivity.swift"), str(work / "main.swift"),
+        str(ROOT / "TurnBridge/VBridgeLiveActivity.swift"),
+        str(ROOT / "TurnBridge/BypassTunnelControl.swift"),
+        str(ROOT / "TurnBridge/PendingShortcutActionStore.swift"), str(work / "main.swift"),
         "-o", str(work / "test"),
     ], check=True, cwd=work)
     subprocess.run([str(work / "test")], check=True, cwd=work)

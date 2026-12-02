@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import NetworkExtension
 
 enum VKCookieStore {
     private static let service = "app.vbridge.vk-auth"
@@ -36,10 +37,35 @@ enum VKCookieStore {
         return try? JSONDecoder().decode(Stored.self, from: data)
     }
 
+    /// Public identifier, not an authentication credential.
+    static var authorizationID: String? {
+        guard let stored = load(), isValid(stored) else { return nil }
+        return String(stored.savedAt.timeIntervalSince1970)
+    }
+
     @discardableResult
     static func delete() -> Bool {
+        let oldID = authorizationID
         let status = SecItemDelete(baseQuery() as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        let removed = status == errSecSuccess || status == errSecItemNotFound
+        if removed, let oldID { revokeProviderAuthorization(oldID) }
+        return removed
+    }
+
+    private static func revokeProviderAuthorization(_ authorizationID: String) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, _ in
+            for manager in managers ?? [] {
+                guard let configuration = manager.protocolConfiguration as? NETunnelProviderProtocol,
+                      configuration.providerConfiguration?["vbridgeVKAuthorizationID"] as? String == authorizationID else { continue }
+                configuration.providerConfiguration?.removeValue(forKey: "vbridgeVKAuthorizationID")
+                manager.protocolConfiguration = configuration
+                manager.saveToPreferences { _ in }
+                if let session = manager.connection as? NETunnelProviderSession,
+                   let data = try? JSONSerialization.data(withJSONObject: ["command": "clear_vk_session", "authorization_id": authorizationID]) {
+                    try? session.sendProviderMessage(data) { _ in }
+                }
+            }
+        }
     }
 
     static func isValid(now: Date = Date()) -> Bool {

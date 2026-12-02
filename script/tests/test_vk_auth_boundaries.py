@@ -16,12 +16,15 @@ class VKAuthBoundaryTests(unittest.TestCase):
         self.assertIn('options = ["vkCookieHeader": stored.cookieHeader', source)
         self.assertIn("session.startVPNTunnel(options: options)", source)
 
-    def test_extension_requires_ephemeral_session_and_expiry(self):
+    def test_extension_requires_valid_session_and_expiry(self):
         source = (ROOT / "network-extension/PacketTunnelProvider.swift").read_text()
         self.assertIn('options?["vkCookieHeader"] as? String', source)
         self.assertIn('options?["vkCookieExpiry"] as? NSNumber', source)
         self.assertIn('stage: "vk_session_required"', source)
         self.assertNotIn('providerConfiguration["vkCookieHeader"]', source)
+        self.assertIn('ProviderVKSessionStore.load(authorizationID: authorizationID)', source)
+        self.assertIn('options?["vkCookieHeader"] == nil, options?["vkCookieExpiry"] == nil', source)
+        self.assertIn('session.isValid(for: authorizationID)', (ROOT / "network-extension/ProviderVKSessionStore.swift").read_text())
 
     def test_account_mode_does_not_consume_anonymous_cache(self):
         source = (ROOT / "TurnBridge/ContentView.swift").read_text()

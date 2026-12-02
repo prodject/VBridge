@@ -164,6 +164,9 @@ struct TunnelStartConfiguration: Codable {
             configuration["splitTunnelRulesLZFSE"] = compressedRules
         }
 
+        if useVKCookieAuth, let authorizationID = VKCookieStore.authorizationID {
+            configuration["vbridgeVKAuthorizationID"] = authorizationID
+        }
         if let seededTURN {
             configuration["seededTURN"] = seededTURN.providerConfiguration
         }

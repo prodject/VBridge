@@ -8,5 +8,6 @@ trap 'rm -rf "$test_directory"' EXIT HUP INT TERM
 swiftc "$project_root/TurnBridge/VKCookieStore.swift" "$project_root/TurnBridge/VPNProfile.swift" \
     "$project_root/TurnBridge/VKCallsStartAPI.swift" \
     "$project_root/TurnBridge/CSQTTConnectionPreparation.swift" \
+    "$project_root/network-extension/ProviderVKSessionStore.swift" \
     "$project_root/script/tests/CSQTTAuthorizationTests.swift" -o "$test_directory/tests"
 "$test_directory/tests"

@@ -45,28 +45,6 @@ struct ToggleVPNControlIntent: SetValueIntent {
         return .result()
     }
 }
-// Shared with the widget; only the app installs the VPN control handler.
-@available(iOS 17.0, *)
-enum VBridgeLiveActivityAction {
-    case setBypass(Bool)
-    case disconnect
-}
-
-@available(iOS 17.0, *)
-@MainActor
-final class VBridgeLiveActivityActionRouter {
-    static let shared = VBridgeLiveActivityActionRouter()
-    var handler: ((VBridgeLiveActivityAction) async throws -> Void)?
-
-    func perform(_ action: VBridgeLiveActivityAction) async throws {
-        guard let handler else {
-            throw NSError(domain: "VBridge.LiveActivity", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "VPN controls are unavailable. Open VBridge and retry."])
-        }
-        try await handler(action)
-    }
-}
-
 @available(iOS 17.0, *)
 struct SetBypassTunnelIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Bypass VPN Tunnel"
@@ -78,7 +56,7 @@ struct SetBypassTunnelIntent: LiveActivityIntent {
     init(enabled: Bool) { self.enabled = enabled }
 
     func perform() async throws -> some IntentResult {
-        try await VBridgeLiveActivityActionRouter.shared.perform(.setBypass(enabled))
+        try await BypassTunnelControl.setEnabled(enabled)
         return .result()
     }
 }
@@ -89,7 +67,17 @@ struct DisconnectVBridgeLiveActivityIntent: LiveActivityIntent {
     static var isDiscoverable = false
     static var openAppWhenRun = false
     func perform() async throws -> some IntentResult {
-        try await VBridgeLiveActivityActionRouter.shared.perform(.disconnect)
+        try await BypassTunnelControl.disconnect()
+        return .result()
+    }
+}
+@available(iOS 17.0, *)
+struct ReconnectVBridgeLiveActivityIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Reconnect VBridge VPN"
+    static var isDiscoverable = false
+    static var openAppWhenRun = true
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { PendingShortcutActionStore.store(.reconnect) }
         return .result()
     }
 }

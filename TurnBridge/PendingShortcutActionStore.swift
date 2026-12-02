@@ -13,13 +13,12 @@ extension Notification.Name {
 
 enum PendingShortcutActionStore {
     private static let key = "pending.shortcut.action"
-    private static var didLogUnavailableWarning = false
 
-    private static var defaults: UserDefaults? {
-        guard let groupID = appGroupID else {
-            return nil
-        }
-        return UserDefaults(suiteName: groupID)
+    private static var defaults: UserDefaults {
+        if let groupID = appGroupID, let shared = UserDefaults(suiteName: groupID) { return shared }
+        // LiveActivityIntent executes in the app process, including re-signed
+        // builds without an App Group. Its foreground UI uses this same store.
+        return .standard
     }
 
     private static var appGroupID: String? {
@@ -37,30 +36,18 @@ enum PendingShortcutActionStore {
     }
 
     static var isAvailable: Bool {
-        defaults != nil
-    }
-
-    private static func logUnavailableIfNeeded() {
-        guard !didLogUnavailableWarning else { return }
-        didLogUnavailableWarning = true
-        NSLog("Shortcuts and widget control actions are unavailable in this build because the shared App Group container is missing.")
+        true
     }
 
     static func store(_ action: PendingShortcutAction) {
-        guard let defaults else {
-            logUnavailableIfNeeded()
-            return
-        }
+        let defaults = Self.defaults
         defaults.set(action.rawValue, forKey: key)
         defaults.synchronize()
         NotificationCenter.default.post(name: .pendingShortcutActionDidChange, object: nil)
     }
 
     static func consume() -> PendingShortcutAction? {
-        guard let defaults else {
-            logUnavailableIfNeeded()
-            return nil
-        }
+        let defaults = Self.defaults
         defer {
             defaults.removeObject(forKey: key)
             defaults.synchronize()

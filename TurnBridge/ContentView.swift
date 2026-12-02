@@ -465,6 +465,7 @@ struct ContentView: View {
     @State private var tunnelHealthProbeFailures = 0
     @State private var tunnelReconnectTask: Task<Void, Never>?
     @State private var tunnelReconnectAttempts = 0
+    @State private var runtimeTelemetryRequestID: UUID?
     @State private var speedTestTask: Task<Void, Never>?
     @State private var speedTestDebounceTask: Task<Void, Never>?
     @State private var lastSpeedMeasurementActiveConnections: Int?
@@ -1842,12 +1843,14 @@ struct ContentView: View {
             }
         }()
         SharedLogger.info("VPN status: \(statusName)")
+        runtimeTelemetryRequestID = nil
         withAnimation { vpnStatus = newStatus }
         refreshConnectionProgress()
         syncLiveActivityState(for: newStatus)
         refreshWidgetTimelines()
 
         if newStatus == .connected {
+            refreshRuntimeTelemetry()
             isUserInitiatedDisconnect = false
             captchaRecoveryRestartCount = 0
             tunnelReconnectAttempts = 0
@@ -1908,6 +1911,7 @@ struct ContentView: View {
                             lastWidgetRefreshSignature = signature
                             refreshWidgetTimelines()
                         }
+                        refreshRuntimeTelemetry()
                         refreshConnectionProgress()
                     }
 #endif
@@ -2057,6 +2061,39 @@ struct ContentView: View {
                 continuation.resume(returning: false)
             }
         }
+    }
+
+    @MainActor
+    private func refreshRuntimeTelemetry() {
+        guard runtimeTelemetryRequestID == nil,
+              vpnStatus == .connected || vpnStatus == .reasserting,
+              let session = tunnelManagerStore.manager?.connection as? NETunnelProviderSession else { return }
+        let requestID = UUID()
+        runtimeTelemetryRequestID = requestID
+        // NetworkExtension messages do not require a shared App Group.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if runtimeTelemetryRequestID == requestID { runtimeTelemetryRequestID = nil }
+        }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: ["command": "get_runtime_status"])
+            try session.sendProviderMessage(data) { response in
+                Task { @MainActor in
+                    guard runtimeTelemetryRequestID == requestID else { return }
+                    runtimeTelemetryRequestID = nil
+                    guard vpnStatus == .connected || vpnStatus == .reasserting,
+                          session.status == .connected || session.status == .reasserting,
+                          let response,
+                          let stats = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any],
+                          let active = (stats["active_workers"] ?? stats["active_conns"]) as? Int else { return }
+                    let target = (stats["target_workers"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+                        ?? store.selectedProfile.map(effectiveConnectionTarget(for:)) ?? 1
+                    VBridgeLiveActivityStore.publishConnectionTelemetry(active: max(active, 0), total: target)
+                    VBridgeLiveActivityStore.update(bypassEnabled: stats["bypass_enabled"] as? Bool,
+                                                   trustedWiFiActive: stats["trusted_wifi_active"] as? Bool)
+                    refreshConnectionProgress()
+                }
+            }
+        } catch { runtimeTelemetryRequestID = nil }
     }
 
     private func refreshConnectionProgress() {
