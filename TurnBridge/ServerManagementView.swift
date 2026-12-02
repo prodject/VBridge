@@ -18,6 +18,15 @@ struct ServerManagementView: View {
     @State private var newClientPorts = "56000,56001,9000"
     @State private var newClientDays = 30
     @State private var newClientPassword = ""
+    @State private var newCSQTTPeerPort = 46000
+    @State private var newCSQTTLocalPort = 0
+    @State private var newCSQTTWorkers = 0
+    @State private var newCSQTTToken = false
+    @State private var editedCSQTTPeerPort = 46000
+    @State private var editedCSQTTLocalPort = 0
+    @State private var editedCSQTTWorkers = 0
+    @State private var editedCSQTTToken = false
+    @State private var isUpdatingClient = false
     @State private var editedLabel = ""
     @State private var editedHash = ""
     @State private var editedPorts = "56000,56001,9000"
@@ -54,19 +63,20 @@ struct ServerManagementView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(!canManage || isLoadingClients)
+                    .disabled(!canManage || isLoadingClients || isUpdatingClient)
 
                     Spacer()
 
                     Button {
                         newClientPorts = defaultPortsValue
+                        if case .csqtt(let target) = target { newCSQTTPeerPort = target.peerPort }
                         showCreateClientSheet = true
                     } label: {
                         Text("New")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(!canManage)
+                    .disabled(!clientActionsAvailable)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -90,7 +100,12 @@ struct ServerManagementView: View {
                                     .foregroundColor(client.isActive ? .green : .orange)
                             }
 
-                            if let ports = client.ports, !ports.isEmpty {
+                            if !isWDTTManagement {
+                                Text("Streams: \(client.activeSessions ?? 0) active · limit: \(client.workers.flatMap { $0 > 0 ? String($0) : nil } ?? "server default")")
+                                    .font(.caption).foregroundColor(.secondary)
+                                if client.owner == true { Text("Server owner").font(.caption).foregroundColor(.secondary) }
+                            }
+                            if let ports = client.ports, !ports.isEmpty, isWDTTManagement {
                                 Text("Ports: \(ports)")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
@@ -134,22 +149,38 @@ struct ServerManagementView: View {
                                     }
                                     .buttonStyle(.bordered)
 
+                                    if client.owner != true && (isWDTTManagement || client.status != "expired") {
                                     Button(client.isActive ? "Deactivate" : "Activate") {
                                         runServerClientAction(client.isActive ? .deactivate : .activate, clientPassword: client.password)
                                     }
                                     .buttonStyle(.bordered)
 
-                                    Button("Unbind") {
+                                    }
+                                    Button(isWDTTManagement ? "Unbind" : "Disconnect Sessions") {
                                         runServerClientAction(.unbind, clientPassword: client.password)
                                     }
                                     .buttonStyle(.bordered)
 
+                                    if !isWDTTManagement {
+                                        Button("Reset Traffic") { runServerClientAction(.resetTraffic, clientPassword: client.password) }
+                                            .buttonStyle(.bordered)
+                                        if client.owner != true {
+                                            Menu("Extend") {
+                                                Button("30 days") { extendCSQTTClient(client, days: 30) }
+                                                Button("180 days") { extendCSQTTClient(client, days: 180) }
+                                                Button("365 days") { extendCSQTTClient(client, days: 365) }
+                                            }.buttonStyle(.bordered)
+                                        }
+                                    }
+                                    if client.owner != true {
                                     Button("Delete", role: .destructive) {
                                         runServerClientAction(.delete, clientPassword: client.password)
                                     }
                                     .buttonStyle(.bordered)
+                                    }
                                 }
                             }
+                            .disabled(!clientActionsAvailable)
                         }
                         .padding(.vertical, 4)
                     }
@@ -333,12 +364,17 @@ struct ServerManagementView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
-                        TextField("Ports", text: $newClientPorts)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
                         if isWDTTManagement {
+                            TextField("Ports", text: $newClientPorts)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        } else {
+                            csqttClientFields(hash: $newClientHash, token: $newCSQTTToken, peer: $newCSQTTPeerPort, local: $newCSQTTLocalPort, workers: $newCSQTTWorkers)
+                            Text("The server removes expired entries when creating a client.")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Group {
                             VStack(alignment: .leading, spacing: 8) {
-                                TextField("Password", text: $newClientPassword)
+                                TextField(isWDTTManagement ? "Password" : "Password (optional)", text: $newClientPassword)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.caption)
@@ -372,9 +408,10 @@ struct ServerManagementView: View {
                         Button("Create Client") {
                             createServerClient()
                         }
-                        .disabled(!canManage)
+                        .disabled(!clientActionsAvailable || (!isWDTTManagement && !csqttFieldsValid(peer: newCSQTTPeerPort, local: newCSQTTLocalPort, workers: newCSQTTWorkers)))
                     }
                 }
+                .disabled(isUpdatingClient)
                 .navigationTitle("New Client")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -401,22 +438,31 @@ struct ServerManagementView: View {
                             }
                             .buttonStyle(.bordered)
                         }
-                        TextField("Label", text: $editedLabel)
+                        if client.owner != true { TextField("Label", text: $editedLabel) }
                         if isWDTTManagement {
                             TextField("VK Hash (optional)", text: $editedHash)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                         }
-                        TextField("Ports", text: $editedPorts)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        if isWDTTManagement {
+                            TextField("Ports", text: $editedPorts)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        } else {
+                            csqttClientFields(hash: $editedHash, token: $editedCSQTTToken, peer: $editedCSQTTPeerPort, local: $editedCSQTTLocalPort, workers: $editedCSQTTWorkers, owner: client.owner == true)
+                        }
                     }
 
+                    if client.owner != true {
                     Section(header: Text("Expiry")) {
                         Toggle("Never Expires", isOn: $editedNeverExpires)
                         if !editedNeverExpires {
-                            Stepper("Days: \(editedExpiryDays)", value: $editedExpiryDays, in: 1...365)
+                            Stepper("Days: \(editedExpiryDays)", value: $editedExpiryDays, in: 1...(isWDTTManagement ? 365 : 3650))
+                            if !isWDTTManagement {
+                                Text("Saving changes sets this validity period from now. Use Extend to add days to the existing expiry.")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
                         }
+                    }
                     }
 
                     if isWDTTManagement {
@@ -439,9 +485,10 @@ struct ServerManagementView: View {
                         Button("Save Changes") {
                             saveClientEdits(client)
                         }
-                        .disabled(!canManage)
+                        .disabled(!clientActionsAvailable || (!isWDTTManagement && !csqttFieldsValid(peer: editedCSQTTPeerPort, local: editedCSQTTLocalPort, workers: editedCSQTTWorkers)))
                     }
                 }
+                .disabled(isUpdatingClient)
                 .navigationTitle("Edit Client")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -463,6 +510,8 @@ struct ServerManagementView: View {
     private var canManage: Bool {
         canConnect && target != nil
     }
+
+    private var clientActionsAvailable: Bool { canManage && !isUpdatingClient && !isLoadingClients }
 
     private var isWDTTManagement: Bool {
         if case .some(.wdtt) = target {
@@ -506,12 +555,14 @@ struct ServerManagementView: View {
     }
 
     private func createServerClient() {
-        guard let target else { return }
+        guard let target, clientActionsAvailable else { return }
+        isUpdatingClient = true
         let trimmedLabel = newClientLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedHash = newClientHash.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPorts = normalizedPortsInput(newClientPorts)
         let trimmedPassword = newClientPassword.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
+            defer { isUpdatingClient = false }
             do {
                 switch target {
                 case .wdtt(let wdttTarget):
@@ -523,7 +574,8 @@ struct ServerManagementView: View {
                         clientPassword: trimmedPassword
                     ))
                 case .csqtt(let csqttTarget):
-                    _ = try await CSQTTAdminBridge.create(csqttTarget, label: trimmedLabel, ports: trimmedPorts, days: newClientDays)
+                    let response = try await CSQTTAdminBridge.create(csqttTarget, label: trimmedLabel, peerPort: newCSQTTPeerPort, localPort: newCSQTTLocalPort, days: newClientDays, workers: newCSQTTWorkers, vkHash: trimmedHash, useVKToken: newCSQTTToken, password: trimmedPassword)
+                    showCSQTTWarning(response)
                 }
                 await MainActor.run {
                     newClientLabel = ""
@@ -531,6 +583,9 @@ struct ServerManagementView: View {
                     newClientPorts = defaultPortsValue
                     newClientDays = 30
                     newClientPassword = ""
+                    newCSQTTLocalPort = 0
+                    newCSQTTWorkers = 0
+                    newCSQTTToken = false
                     showCreateClientSheet = false
                     refreshServerClients()
                 }
@@ -540,6 +595,60 @@ struct ServerManagementView: View {
                     resultMessage = error.localizedDescription
                     showAlert = true
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func csqttClientFields(hash: Binding<String>, token: Binding<Bool>, peer: Binding<Int>, local: Binding<Int>, workers: Binding<Int>, owner: Bool = false) -> some View {
+        Toggle("Use server VK token", isOn: token)
+            .onChange(of: token.wrappedValue) { enabled in if enabled { hash.wrappedValue = "" } }
+        if token.wrappedValue {
+            Text("Requires a VK token configured in the server web panel. The shared link includes that token.")
+                .font(.caption).foregroundColor(.secondary)
+        } else {
+            TextField("VK call hashes or links (optional, comma separated)", text: hash)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        if !owner {
+            TextField("Peer port", value: peer, format: .number).keyboardType(.numberPad)
+            TextField("Local port (0 = automatic)", value: local, format: .number).keyboardType(.numberPad)
+        }
+        Toggle("Server default stream limit", isOn: Binding(get: { workers.wrappedValue == 0 }, set: { workers.wrappedValue = $0 ? 0 : 3 }))
+        if workers.wrappedValue > 0 {
+            Stepper("Streams: \(workers.wrappedValue)", value: workers, in: 3...100)
+        }
+        if !csqttFieldsValid(peer: peer.wrappedValue, local: local.wrappedValue, workers: workers.wrappedValue) {
+            Text("Peer port: 1–65535; local port: 0–65535; streams: server default or 3–100.")
+                .font(.caption).foregroundColor(.red)
+        }
+    }
+
+    private func csqttFieldsValid(peer: Int, local: Int, workers: Int) -> Bool {
+        (1...65535).contains(peer) && (0...65535).contains(local) && (workers == 0 || (3...100).contains(workers))
+    }
+
+    private func showCSQTTWarning(_ response: ServerAdminEnvelope) {
+        if let warning = response.warning, !warning.isEmpty {
+            resultTitle = "Saved With Warning"
+            resultMessage = warning
+            showAlert = true
+        }
+    }
+
+    private func extendCSQTTClient(_ client: ServerAdminClientInfo, days: Int) {
+        guard case .csqtt(let target) = target, clientActionsAvailable else { return }
+        isUpdatingClient = true
+        Task {
+            defer { isUpdatingClient = false }
+            do {
+                let response = try await CSQTTAdminBridge.run(.extend, target: target, clientPassword: client.password, days: days)
+                showCSQTTWarning(response)
+                refreshServerClients()
+            } catch {
+                resultTitle = "Extension Failed"
+                resultMessage = error.localizedDescription
+                showAlert = true
             }
         }
     }
@@ -687,6 +796,12 @@ struct ServerManagementView: View {
         editedHash = client.vkHash ?? ""
         editedPorts = client.ports ?? defaultPortsValue
         editedNewPassword = ""
+        editedCSQTTToken = client.vkToken ?? false
+        if !isWDTTManagement && editedCSQTTToken { editedHash = "" }
+        editedCSQTTWorkers = client.workers ?? 0
+        let ports = (client.ports ?? "46000,0,0").split(separator: ",")
+        editedCSQTTPeerPort = ports.first.flatMap { Int($0) } ?? 46000
+        editedCSQTTLocalPort = ports.last.flatMap { Int($0) } ?? 0
         if let expiresAt = client.expiresAt, expiresAt > 0 {
             let now = Int64(Date().timeIntervalSince1970)
             let seconds = max(Int64(0), expiresAt - now)
@@ -699,7 +814,8 @@ struct ServerManagementView: View {
     }
 
     private func saveClientEdits(_ client: ServerAdminClientInfo) {
-        guard let target else { return }
+        guard let target, clientActionsAvailable else { return }
+        isUpdatingClient = true
         let trimmedPassword = editedNewPassword.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedLabel = editedLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedHash = editedHash.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -718,6 +834,7 @@ struct ServerManagementView: View {
             trimmedHash != (client.vkHash ?? "").trimmingCharacters(in: .whitespacesAndNewlines) ||
             trimmedPorts != (client.ports ?? defaultPortsValue).trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
+            defer { isUpdatingClient = false }
             do {
                 switch target {
                 case .wdtt(let wdttTarget):
@@ -751,7 +868,11 @@ struct ServerManagementView: View {
                     }
                 case .csqtt(let csqttTarget):
                     let days = editedNeverExpires ? 0 : editedExpiryDays
-                    _ = try await CSQTTAdminBridge.update(csqttTarget, clientPassword: client.password, label: trimmedLabel, ports: trimmedPorts, days: days)
+                    let ports = "\(editedCSQTTPeerPort),0,\(editedCSQTTLocalPort)"
+                    if detailsNeedUpdate || expiryNeedsUpdate || ports != client.ports || editedCSQTTWorkers != (client.workers ?? 0) || editedCSQTTToken != (client.vkToken ?? false) {
+                        let response = try await CSQTTAdminBridge.update(csqttTarget, clientPassword: client.password, label: trimmedLabel, peerPort: editedCSQTTPeerPort, localPort: editedCSQTTLocalPort, days: days, workers: editedCSQTTWorkers, vkHash: trimmedHash, useVKToken: editedCSQTTToken)
+                        showCSQTTWarning(response)
+                    }
                 }
 
                 await MainActor.run {
@@ -769,15 +890,26 @@ struct ServerManagementView: View {
     }
 
     private func runServerClientAction(_ action: ServerAdminAction, clientPassword: String) {
-        guard let target else { return }
+        guard let target, clientActionsAvailable else { return }
+        isUpdatingClient = true
         Task {
+            defer { isUpdatingClient = false }
             do {
                 switch target {
                 case .wdtt(let wdttTarget):
                     _ = try await ServerAdminBridge.run(action, target: wdttTarget, clientPassword: clientPassword)
                 case .csqtt(let csqttTarget):
-                    let csqttAction: CSQTTAdminAction = (action == .unbind) ? .unbind : (action == .delete ? .delete : (action == .activate ? .activate : .deactivate))
-                    _ = try await CSQTTAdminBridge.run(csqttAction, target: csqttTarget, clientPassword: clientPassword)
+                    let csqttAction: CSQTTAdminAction
+                    switch action {
+                    case .unbind: csqttAction = .unbind
+                    case .delete: csqttAction = .delete
+                    case .activate: csqttAction = .activate
+                    case .deactivate: csqttAction = .deactivate
+                    case .resetTraffic: csqttAction = .resetTraffic
+                    default: return
+                    }
+                    let response = try await CSQTTAdminBridge.run(csqttAction, target: csqttTarget, clientPassword: clientPassword)
+                    showCSQTTWarning(response)
                 }
                 await MainActor.run {
                     refreshServerClients()
@@ -890,7 +1022,7 @@ struct ServerManagementView: View {
             showAlert = true
             return
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wdtt-client-\(client.password)-qr.png")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("client-\(UUID().uuidString)-qr.png")
         do {
             try data.write(to: url)
             shareItems = [url]
@@ -1009,7 +1141,7 @@ struct ServerManagementView: View {
     }
 
     private var defaultPortsValue: String {
-        isWDTTManagement ? "56000,56001,9000" : "46000,46001,0"
+        isWDTTManagement ? "56000,56001,9000" : "46000,0,0"
     }
 
     private func formatBytes(_ bytes: Int64) -> String {

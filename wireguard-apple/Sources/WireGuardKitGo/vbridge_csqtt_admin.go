@@ -6,12 +6,18 @@ package main
 import "C"
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strconv"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type csqttAdminRequest struct {
@@ -24,314 +30,162 @@ type csqttAdminRequest struct {
 	WebUser        string `json:"webUser"`
 	WebPassword    string `json:"webPassword"`
 	ClientPassword string `json:"clientPassword,omitempty"`
+	NewPassword    string `json:"newPassword,omitempty"`
 	Label          string `json:"label,omitempty"`
-	Ports          string `json:"ports,omitempty"`
-	Days           int    `json:"days,omitempty"`
+	VKHash         string `json:"vkHash,omitempty"`
+	UseVKToken     bool   `json:"useVKToken"`
+	PeerPort       int    `json:"peerPort,omitempty"`
+	LocalPort      int    `json:"localPort"`
+	Workers        int    `json:"workers"`
+	Days           int    `json:"days"`
 }
 
 //export VBridgeWGCSQTTAdmin
 func VBridgeWGCSQTTAdmin(configJSON *C.char) *C.char {
 	if configJSON == nil {
-		return serverAdminCString(serverAdminResponse{OK: false, Status: "error", Message: "empty CSQTT admin config"})
+		return csqttAdminError(fmt.Errorf("empty CSQTT admin config"))
 	}
 	var req csqttAdminRequest
 	if err := json.Unmarshal([]byte(C.GoString(configJSON)), &req); err != nil {
-		return serverAdminCString(serverAdminResponse{OK: false, Status: "error", Message: "invalid CSQTT admin JSON: " + err.Error()})
+		return csqttAdminError(fmt.Errorf("invalid CSQTT admin JSON"))
 	}
-	resp := runCSQTTAdmin(req)
-	return serverAdminCString(resp)
+	return serverAdminCString(runCSQTTAdmin(req))
+}
+
+func csqttAdminError(err error) *C.char {
+	return serverAdminCString(serverAdminResponse{OK: false, Status: "error", Message: err.Error()})
+}
+
+func (r *csqttAdminRequest) normalize() {
+	r.Action = strings.ToLower(strings.TrimSpace(r.Action))
+	r.Host = strings.TrimSpace(r.Host)
+	r.User = strings.TrimSpace(r.User)
+	if r.User == "" {
+		r.User = "root"
+	}
+	r.WebUser = strings.TrimSpace(r.WebUser)
+	if r.WebUser == "" {
+		r.WebUser = "admin"
+	}
+	if r.Port == 0 {
+		r.Port = 22
+	}
+	if r.WebPort == 0 {
+		r.WebPort = 46002
+	}
+	r.Label = strings.TrimSpace(r.Label)
+	r.VKHash = strings.TrimSpace(r.VKHash)
+}
+
+func (r csqttAdminRequest) validate() error {
+	if r.Host == "" || r.Password == "" || r.WebPassword == "" {
+		return fmt.Errorf("SSH host/password and CSQTT web credentials are required")
+	}
+	if r.Port < 1 || r.Port > 65535 || r.WebPort < 1 || r.WebPort > 65535 {
+		return fmt.Errorf("invalid SSH or web port")
+	}
+	switch r.Action {
+	case "list":
+		return nil
+	case "create", "update":
+		if _, err := normalizeCSQTTHashes(r.VKHash); err != nil {
+			return err
+		}
+		if r.Days < 0 || r.Days > 3650 {
+			return fmt.Errorf("days must be 0..3650")
+		}
+		if r.Workers != 0 && (r.Workers < 3 || r.Workers > 100) {
+			return fmt.Errorf("workers must be 0 (server default) or 3..100")
+		}
+		if r.PeerPort < 0 || r.PeerPort > 65535 || r.LocalPort < 0 || r.LocalPort > 65535 {
+			return fmt.Errorf("invalid peer or local port")
+		}
+		if r.UseVKToken && r.VKHash != "" {
+			return fmt.Errorf("choose VK hashes or VK token")
+		}
+		if r.NewPassword != "" && (len(r.NewPassword) > 128 || strings.ContainsAny(r.NewPassword, "|\x00\n\r")) {
+			return fmt.Errorf("invalid client password")
+		}
+	case "extend":
+		if r.Days < 1 || r.Days > 3650 {
+			return fmt.Errorf("extension days must be 1..3650")
+		}
+	case "delete", "unbind", "activate", "deactivate", "reset-traffic":
+	default:
+		return fmt.Errorf("unsupported CSQTT admin action")
+	}
+	if r.Action != "create" && r.ClientPassword == "" {
+		return fmt.Errorf("client password is required")
+	}
+	return nil
 }
 
 func runCSQTTAdmin(req csqttAdminRequest) serverAdminResponse {
-	req.Action = strings.TrimSpace(strings.ToLower(req.Action))
-	req.Host = strings.TrimSpace(req.Host)
-	req.User = strings.TrimSpace(req.User)
-	req.WebUser = strings.TrimSpace(req.WebUser)
-	req.WebPassword = strings.TrimSpace(req.WebPassword)
-	req.ClientPassword = strings.TrimSpace(req.ClientPassword)
-	req.Label = strings.TrimSpace(req.Label)
-	req.Ports = strings.TrimSpace(req.Ports)
-	if req.User == "" {
-		req.User = "root"
+	req.normalize()
+	if err := req.validate(); err != nil {
+		return serverAdminResponse{OK: false, Status: "error", Message: err.Error()}
 	}
-	if req.Port == 0 {
-		req.Port = 22
-	}
-	if req.WebPort == 0 {
-		req.WebPort = 46002
-	}
-	if req.WebUser == "" {
-		req.WebUser = "admin"
-	}
-	if req.Host == "" {
-		return serverAdminResponse{OK: false, Status: "error", Message: "server host is empty"}
-	}
-	if req.Password == "" {
-		return serverAdminResponse{OK: false, Status: "error", Message: "SSH password is empty"}
-	}
-	if req.WebPassword == "" {
-		return serverAdminResponse{OK: false, Status: "error", Message: "CSQTT web password is empty"}
-	}
-
-	client, err := dialDeploySSH(deployRequest{
-		Host: req.Host, User: req.User, Password: req.Password, Port: req.Port,
-	})
+	sshClient, err := dialDeploySSH(deployRequest{Host: req.Host, User: req.User, Password: req.Password, Port: req.Port})
 	if err != nil {
 		return serverAdminResponse{OK: false, Status: "error", Message: "SSH connect failed: " + err.Error()}
 	}
-	defer client.Close()
-
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return serverAdminResponse{OK: false, Status: "error", Message: "failed to encode CSQTT admin payload: " + err.Error()}
+	defer sshClient.Close()
+	// Every HTTP connection terminates on the VPS loopback interface through
+	// authenticated SSH. Self-signed HTTPS is expected; redirects are refused.
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return sshClient.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(req.WebPort)))
+		},
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // TLS inside the SSH tunnel
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
 	}
-	payloadB64 := base64.StdEncoding.EncodeToString(payload)
-	command := rootDeployCommand(fmt.Sprintf(`command -v python3 >/dev/null 2>&1 || { echo '{"status":500,"body":"python3 is not installed on the server"}'; exit 0; }; python3 -c %s`,
-		shellQuoteDeploy(fmt.Sprintf(`import base64, json, ssl, sys, urllib.error, urllib.request, http.cookiejar
+	defer transport.CloseIdleConnections()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Transport: transport, Jar: jar, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	api := &csqttAdminAPI{client: client, baseURL: "https://" + net.JoinHostPort("127.0.0.1", fmt.Sprint(req.WebPort)), host: net.JoinHostPort(req.Host, fmt.Sprint(req.WebPort))}
+	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+	defer cancel()
+	return api.execute(ctx, req)
+}
 
-cfg = json.loads(base64.b64decode(%q))
-
-def caesar_encode(value):
-    data = value.encode("utf-8")
-    shifted = bytes(((byte + 47) & 0xff) for byte in data)
-    return "c1:" + base64.b64encode(shifted).decode("ascii")
-
-def parse_ports(value):
-    raw = [part.strip() for part in (value or "").split(",")]
-    raw = [part for part in raw if part]
-    defaults = [46000, 46001, 0]
-    if not raw:
-        return defaults
-    ports = []
-    for idx in range(3):
-        if idx < len(raw):
-            ports.append(int(raw[idx]))
-        else:
-            ports.append(defaults[idx])
-    return ports[:3]
-
-context = ssl._create_unverified_context()
-jar = http.cookiejar.CookieJar()
-https_opener = urllib.request.build_opener(
-    urllib.request.HTTPSHandler(context=context),
-    urllib.request.HTTPCookieProcessor(jar),
-)
-http_opener = urllib.request.build_opener(
-    urllib.request.HTTPHandler(),
-    urllib.request.HTTPCookieProcessor(jar),
-)
-base_url = ""
-opener = None
-
-def request(path, method="GET", body=None):
-    headers = {"content-type": "application/json"}
-    data = None if body is None else json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
-    try:
-        with opener.open(req, timeout=20) as resp:
-            return resp.getcode(), resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as err:
-        return err.code, err.read().decode("utf-8", "replace")
-
-def try_login(candidate_url, candidate_opener):
-    global base_url, opener
-    base_url = candidate_url
-    opener = candidate_opener
-    return request("/api/login", "POST", {
-        "user": caesar_encode(cfg["WebUser"]),
-        "pass": caesar_encode(cfg["WebPassword"]),
-    })
-
-login_error = None
-for candidate_url, candidate_opener in (
-    (f"https://127.0.0.1:{cfg['WebPort']}", https_opener),
-    (f"http://127.0.0.1:{cfg['WebPort']}", http_opener),
-):
-    try:
-        status, body = try_login(candidate_url, candidate_opener)
-    except Exception as err:
-        login_error = str(err)
-        continue
-    if 200 <= status < 300:
-        break
-else:
-    if login_error:
-        sys.stdout.write(json.dumps({"status": 500, "body": login_error}))
-    else:
-        sys.stdout.write(json.dumps({"status": status, "body": body}))
-    sys.exit(0)
-
-action = cfg["Action"]
-if action == "list":
-    status, body = request("/api/clients")
-elif action == "create":
-    dtls_port, wg_port, local_port = parse_ports(cfg.get("Ports", ""))
-    status, body = request("/api/clients", "POST", {
-        "name": cfg.get("Label", ""),
-        "days": int(cfg.get("Days", 30) or 0),
-        "hash": "",
-        "dtls_port": dtls_port,
-        "wg_port": wg_port,
-        "local_port": local_port,
-    })
-elif action == "update":
-    password = urllib.parse.quote(cfg["ClientPassword"], safe="")
-    dtls_port, wg_port, local_port = parse_ports(cfg.get("Ports", ""))
-    status, body = request(f"/api/clients/{password}", "POST", {
-        "name": cfg.get("Label", ""),
-        "days": int(cfg.get("Days", 30) or 0),
-        "hash": "",
-        "dtls_port": dtls_port,
-        "wg_port": wg_port,
-        "local_port": local_port,
-    })
-elif action == "delete":
-    password = urllib.parse.quote(cfg["ClientPassword"], safe="")
-    status, body = request(f"/api/clients/{password}", "DELETE")
-elif action == "unbind":
-    password = urllib.parse.quote(cfg["ClientPassword"], safe="")
-    status, body = request(f"/api/clients/{password}/unbind", "POST", {})
-elif action in ("activate", "deactivate"):
-    password = urllib.parse.quote(cfg["ClientPassword"], safe="")
-    status, body = request(f"/api/clients/{password}/toggle", "POST", {})
-else:
-    status, body = 400, "unsupported action"
-
-sys.stdout.write(json.dumps({"status": status, "body": body}))
-`, payloadB64))), req.Password)
-
-	text, cmdErr := runSSHCommand(client, command, 70*time.Second)
-	if cmdErr != nil {
-		return serverAdminResponse{OK: false, Status: "error", Message: "CSQTT admin failed: " + cmdErr.Error(), Output: text}
+func csqttLoginValue(value string) string {
+	data := []byte(value)
+	for i := range data {
+		data[i] += 47
 	}
+	return "c1:" + base64.StdEncoding.EncodeToString(data)
+}
 
-	var envelope struct {
-		Status int    `json:"status"`
-		Body   string `json:"body"`
+func normalizeCSQTTHashes(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &envelope); err != nil {
-		return serverAdminResponse{OK: false, Status: "error", Message: "CSQTT admin returned invalid JSON", Output: text}
+	if len(raw) > 4096 {
+		return "", fmt.Errorf("VK calls are too long")
 	}
-	if envelope.Status < 200 || envelope.Status >= 300 {
-		message := strings.TrimSpace(envelope.Body)
-		if message == "" {
-			message = fmt.Sprintf("CSQTT admin HTTP %d", envelope.Status)
+	parts := strings.Split(raw, ",")
+	if len(parts) > 6 {
+		return "", fmt.Errorf("provide 1 to 6 VK calls")
+	}
+	var result []string
+	for _, part := range parts {
+		hash := strings.TrimSpace(part)
+		if strings.Contains(hash, "://") {
+			u, err := url.Parse(hash)
+			if err != nil || (strings.ToLower(u.Hostname()) != "vk.com" && strings.ToLower(u.Hostname()) != "vk.ru") || !strings.HasPrefix(u.Path, "/call/join/") {
+				return "", fmt.Errorf("invalid VK call URL")
+			}
+			hash = strings.TrimSuffix(strings.TrimPrefix(u.Path, "/call/join/"), "/")
 		}
-		return serverAdminResponse{OK: false, Status: "error", Message: message, Output: text}
-	}
-
-	if req.Action == "list" {
-		var clients []map[string]any
-		if err := json.Unmarshal([]byte(envelope.Body), &clients); err != nil {
-			return serverAdminResponse{OK: false, Status: "error", Message: "CSQTT clients response is invalid", Output: envelope.Body}
+		if len(hash) < 16 || strings.ContainsAny(hash, "|/?#&") || strings.ContainsFunc(hash, unicode.IsSpace) {
+			return "", fmt.Errorf("provide valid VK call hashes (at least 16 characters)")
 		}
-		state := &serverAdminState{OK: true, Message: "CSQTT clients loaded"}
-		for _, item := range clients {
-			state.Passwords = append(state.Passwords, serverAdminPasswordInfo{
-				Password:  asString(item["password"]),
-				Label:     asString(item["name"]),
-				VKHash:    firstNonEmptyString(item["vk_hashes"], item["vk_hash"]),
-				Ports:     csqttPortsString(item),
-				Status:    csqttClientStatus(item),
-				ExpiresAt: asInt64(item["expires"]),
-				DownBytes: asInt64(item["down"]),
-				UpBytes:   asInt64(item["up"]),
-				DeviceID:  asString(item["device_id"]),
-			})
-		}
-		return serverAdminResponse{OK: true, Status: "success", Message: state.Message, Output: envelope.Body, State: state}
+		result = append(result, hash)
 	}
-
-	return serverAdminResponse{
-		OK:      true,
-		Status:  "success",
-		Message: csqttSuccessMessage(req.Action),
-		Output:  envelope.Body,
+	value := strings.Join(result, ",")
+	if len(value) > 1024 {
+		return "", fmt.Errorf("VK hashes are too long")
 	}
-}
-
-func csqttClientStatus(item map[string]any) string {
-	if value, ok := item["active"].(bool); ok && value {
-		return "active"
-	}
-	return "inactive"
-}
-
-func csqttPortsString(item map[string]any) string {
-	dtls := asInt(item["dtls_port"])
-	wg := asInt(item["wg_port"])
-	local := asInt(item["local_port"])
-	if dtls == 0 && wg == 0 && local == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d,%d,%d", dtls, wg, local)
-}
-
-func csqttSuccessMessage(action string) string {
-	switch action {
-	case "create":
-		return "CSQTT client created."
-	case "update":
-		return "CSQTT client updated."
-	case "delete":
-		return "CSQTT client deleted."
-	case "unbind":
-		return "CSQTT client unbound."
-	case "activate":
-		return "CSQTT client toggled."
-	case "deactivate":
-		return "CSQTT client toggled."
-	default:
-		return "CSQTT management complete."
-	}
-}
-
-func asString(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return strings.TrimSpace(typed)
-	default:
-		return ""
-	}
-}
-
-func asInt(value any) int {
-	switch typed := value.(type) {
-	case float64:
-		return int(typed)
-	case int:
-		return typed
-	case int64:
-		return int(typed)
-	case string:
-		parsed, _ := strconv.Atoi(strings.TrimSpace(typed))
-		return parsed
-	default:
-		return 0
-	}
-}
-
-func asInt64(value any) int64 {
-	switch typed := value.(type) {
-	case float64:
-		return int64(typed)
-	case int:
-		return int64(typed)
-	case int64:
-		return typed
-	case string:
-		parsed, _ := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
-		return parsed
-	default:
-		return 0
-	}
-}
-
-func firstNonEmptyString(values ...any) string {
-	for _, value := range values {
-		if text := asString(value); text != "" {
-			return text
-		}
-	}
-	return ""
+	return value, nil
 }

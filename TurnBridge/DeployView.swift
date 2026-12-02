@@ -1401,6 +1401,7 @@ struct DeployView: View {
             password: password,
             port: sshPort,
             webPort: effectiveWGPort,
+            peerPort: effectiveDTLSPort,
             webUser: trimmedWebUser,
             webPassword: trimmedWebPassword
         )

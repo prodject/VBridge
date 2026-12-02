@@ -346,6 +346,7 @@ type serverAdminRequest struct {
 }
 
 type serverAdminResponse struct {
+	Warning string            `json:"warning,omitempty"`
 	OK      bool              `json:"ok"`
 	Status  string            `json:"status"`
 	Message string            `json:"message"`
@@ -363,15 +364,20 @@ type serverAdminState struct {
 }
 
 type serverAdminPasswordInfo struct {
-	Password  string `json:"password"`
-	Label     string `json:"label,omitempty"`
-	VKHash    string `json:"vk_hash,omitempty"`
-	Ports     string `json:"ports,omitempty"`
-	Status    string `json:"status,omitempty"`
-	ExpiresAt int64  `json:"expires_at,omitempty"`
-	DownBytes int64  `json:"down_bytes,omitempty"`
-	UpBytes   int64  `json:"up_bytes,omitempty"`
-	DeviceID  string `json:"device_id,omitempty"`
+	Workers        *int   `json:"workers,omitempty"`
+	QuickLink      string `json:"quick_link,omitempty"`
+	Owner          bool   `json:"owner,omitempty"`
+	VKToken        bool   `json:"vk_token,omitempty"`
+	ActiveSessions int    `json:"active_sessions,omitempty"`
+	Password       string `json:"password"`
+	Label          string `json:"label,omitempty"`
+	VKHash         string `json:"vk_hash,omitempty"`
+	Ports          string `json:"ports,omitempty"`
+	Status         string `json:"status,omitempty"`
+	ExpiresAt      int64  `json:"expires_at,omitempty"`
+	DownBytes      int64  `json:"down_bytes,omitempty"`
+	UpBytes        int64  `json:"up_bytes,omitempty"`
+	DeviceID       string `json:"device_id,omitempty"`
 }
 
 //export VBridgeWGServerAdmin

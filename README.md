@@ -143,6 +143,21 @@ using the current Deploy fields. Status reports the server version and HTTPS
 health; logs include the systemd journal. The service is `vbridge-csqtt` and its
 private state is under `/opt/vbridge-csqtt/config`.
 
+**Management** lists clients, stream limits, active sessions, traffic and expiry.
+Create or edit a client's name, peer/local ports, VK call hashes (or call URLs),
+server-token mode and stream limit (server default or 3–100). A custom access
+password is optional when creating a client. Management also supports access
+enable/disable, deleting clients, disconnecting sessions, resetting traffic,
+and extending validity. Owner access supports its permitted actions only.
+Share and QR export encrypted CSQTT 2.5 links using the public server host.
+
+Saving a finite validity period in Edit sets it from the current time, as the
+server API specifies; **Extend** adds days to the existing expiry (or from now
+for expired access). Creating a client removes expired entries on the server.
+Admin API requests use HTTPS over SSH and release their web session afterwards.
+The SSH account must allow TCP forwarding to the server loopback web port.
+Saved changes with a server reload warning are reported without retrying them.
+
 Bundled server binaries are extracted from the upstream
 [CSQTT v2.5.0 release](https://github.com/amurcanov/csqtt/releases/tag/v2.5.0).
 Refresh and verify them with `python3 script/fetch_csqtt_server_assets.py`.

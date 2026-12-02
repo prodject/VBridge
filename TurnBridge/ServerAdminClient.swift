@@ -21,6 +21,7 @@ struct CSQTTAdminTarget: Encodable, Sendable {
     var password: String
     var port: Int
     var webPort: Int
+    var peerPort: Int = 46000
     var webUser: String
     var webPassword: String
 }
@@ -126,6 +127,11 @@ struct ServerAdminClientInfo: Codable, Identifiable, Sendable {
     var downBytes: Int64?
     var upBytes: Int64?
     var deviceId: String?
+    var workers: Int?
+    var quickLink: String?
+    var owner: Bool?
+    var vkToken: Bool?
+    var activeSessions: Int?
 
     var id: String { password }
     var title: String { label?.isEmpty == false ? label! : password }
@@ -278,6 +284,7 @@ struct ServerAdminEnvelope: Decodable, Sendable {
     var message: String
     var output: String?
     var state: ServerAdminStatePayload?
+    var warning: String? = nil
 }
 
 struct ServerAdminCreateRequest: Sendable {
@@ -299,6 +306,7 @@ struct ServerAdminUpdateRequest: Sendable {
 }
 
 enum ServerAdminAction: String {
+    case resetTraffic = "reset-traffic"
     case list
     case create
     case delete
@@ -352,8 +360,13 @@ private struct CSQTTAdminBridgeRequest: Encodable, Sendable {
     var webPassword: String
     var clientPassword: String?
     var label: String?
-    var ports: String?
     var days: Int?
+    var newPassword: String?
+    var vkHash: String?
+    var useVKToken: Bool?
+    var workers: Int?
+    var peerPort: Int?
+    var localPort: Int?
 }
 
 extension ServerAdminClientInfo {
@@ -367,6 +380,10 @@ extension ServerAdminClientInfo {
         case downBytes = "down_bytes"
         case upBytes = "up_bytes"
         case deviceId = "device_id"
+        case workers, owner
+        case quickLink = "quick_link"
+        case vkToken = "vk_token"
+        case activeSessions = "active_sessions"
     }
 }
 
@@ -743,6 +760,8 @@ enum ServerAdminBridge {
 }
 
 enum CSQTTAdminAction: String {
+    case resetTraffic = "reset-traffic"
+    case extend
     case list
     case create
     case update
@@ -767,66 +786,45 @@ enum CSQTTAdminBridge {
         return response.state?.passwords ?? []
     }
 
-    static func create(_ target: CSQTTAdminTarget, label: String, ports: String, days: Int) async throws -> ServerAdminEnvelope {
-        try await call(CSQTTAdminBridgeRequest(
-            action: CSQTTAdminAction.create.rawValue,
-            host: target.host,
-            user: target.user,
-            password: target.password,
-            port: target.port,
-            webPort: target.webPort,
-            webUser: target.webUser,
-            webPassword: target.webPassword,
-            label: label.isEmpty ? nil : label,
-            ports: ports.isEmpty ? nil : ports,
-            days: days
-        ))
+    static func create(_ target: CSQTTAdminTarget, label: String, peerPort: Int, localPort: Int, days: Int, workers: Int, vkHash: String, useVKToken: Bool, password: String) async throws -> ServerAdminEnvelope {
+        var request = baseRequest(.create, target: target)
+        request.label = label
+        request.peerPort = peerPort
+        request.localPort = localPort
+        request.days = days
+        request.workers = workers
+        request.vkHash = vkHash
+        request.useVKToken = useVKToken
+        request.newPassword = password.isEmpty ? nil : password
+        return try await call(request)
     }
 
-    static func update(_ target: CSQTTAdminTarget, clientPassword: String, label: String, ports: String, days: Int) async throws -> ServerAdminEnvelope {
-        try await call(CSQTTAdminBridgeRequest(
-            action: CSQTTAdminAction.update.rawValue,
-            host: target.host,
-            user: target.user,
-            password: target.password,
-            port: target.port,
-            webPort: target.webPort,
-            webUser: target.webUser,
-            webPassword: target.webPassword,
-            clientPassword: clientPassword,
-            label: label.isEmpty ? nil : label,
-            ports: ports.isEmpty ? nil : ports,
-            days: days
-        ))
+    static func update(_ target: CSQTTAdminTarget, clientPassword: String, label: String, peerPort: Int, localPort: Int, days: Int, workers: Int, vkHash: String, useVKToken: Bool) async throws -> ServerAdminEnvelope {
+        var request = baseRequest(.update, target: target)
+        request.clientPassword = clientPassword
+        request.label = label
+        request.peerPort = peerPort
+        request.localPort = localPort
+        request.days = days
+        request.workers = workers
+        request.vkHash = vkHash
+        request.useVKToken = useVKToken
+        return try await call(request)
     }
 
-    static func run(_ action: CSQTTAdminAction, target: CSQTTAdminTarget, clientPassword: String) async throws -> ServerAdminEnvelope {
-        try await call(CSQTTAdminBridgeRequest(
-            action: action.rawValue,
-            host: target.host,
-            user: target.user,
-            password: target.password,
-            port: target.port,
-            webPort: target.webPort,
-            webUser: target.webUser,
-            webPassword: target.webPassword,
-            clientPassword: clientPassword
-        ))
+    static func run(_ action: CSQTTAdminAction, target: CSQTTAdminTarget, clientPassword: String, days: Int? = nil) async throws -> ServerAdminEnvelope {
+        var request = baseRequest(action, target: target)
+        request.clientPassword = clientPassword
+        request.days = days
+        return try await call(request)
+    }
+
+    private static func baseRequest(_ action: CSQTTAdminAction, target: CSQTTAdminTarget) -> CSQTTAdminBridgeRequest {
+        CSQTTAdminBridgeRequest(action: action.rawValue, host: target.host, user: target.user, password: target.password, port: target.port, webPort: target.webPort, webUser: target.webUser, webPassword: target.webPassword)
     }
 
     static func quickLink(_ target: CSQTTAdminTarget, client: ServerAdminClientInfo) -> String? {
-        let ports = (client.ports?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? client.ports! : "46000,46001,0")
-        let parts = ports.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let dtlsPort = parts.first.flatMap(Int.init) ?? 46000
-        var components = URLComponents()
-        components.scheme = "csqtt"
-        components.user = client.password
-        components.host = target.host
-        components.port = dtlsPort
-        if let label = client.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-            components.queryItems = [URLQueryItem(name: "name", value: label)]
-        }
-        return components.url?.absoluteString
+        client.quickLink
     }
 
     static func exportClients(_ clients: [ServerAdminClientInfo]) throws -> String {
