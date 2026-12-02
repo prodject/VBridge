@@ -1458,7 +1458,7 @@ struct DeployView: View {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty, isValidPort(effectiveWGPort) else { return nil }
         var components = URLComponents()
-        components.scheme = "https"
+        components.scheme = "http"
         components.host = trimmedHost
         components.port = effectiveWGPort
         return components.url
