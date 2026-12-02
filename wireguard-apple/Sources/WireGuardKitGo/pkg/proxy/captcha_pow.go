@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	mathrand "math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -556,6 +557,7 @@ func newVKSessionClient(jar fhttp.CookieJar) (tls_client.HttpClient, error) {
 	}
 	return tls_client.NewHttpClient(tls_client.NewNoopLogger(),
 		tls_client.WithTimeoutSeconds(20),
+		tls_client.WithDialer(net.Dialer{Control: dialControl, Timeout: 20*time.Second}),
 		tls_client.WithClientProfile(clientProfile),
 		tls_client.WithCookieJar(jar),
 	)
@@ -645,6 +647,7 @@ func newFreshSessionClient() tls_client.HttpClient {
 	}
 	client, cerr := tls_client.NewHttpClient(tls_client.NewNoopLogger(),
 		tls_client.WithTimeoutSeconds(20),
+		tls_client.WithDialer(net.Dialer{Control: dialControl, Timeout: 20*time.Second}),
 		tls_client.WithClientProfile(clientProfile),
 		tls_client.WithCookieJar(tls_client.NewCookieJar()),
 	)

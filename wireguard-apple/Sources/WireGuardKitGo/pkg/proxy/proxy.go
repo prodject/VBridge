@@ -3233,6 +3233,9 @@ func (p *Proxy) runTURN(ctx context.Context, turnAddr string, creds *TURNCreds, 
 	// Connect to TURN server
 	var turnConn net.PacketConn
 	if p.config.UseUDP {
+		if err := beforeDialUDP(turnUDPAddr.String()); err != nil {
+			return err
+		}
 		udpConn, err := net.DialUDP("udp", nil, turnUDPAddr)
 		if err != nil {
 			return fmt.Errorf("dial TURN UDP: %w", err)
@@ -3242,7 +3245,7 @@ func (p *Proxy) runTURN(ctx context.Context, turnAddr string, creds *TURNCreds, 
 	} else {
 		tcpCtx, tcpCancel := context.WithTimeout(ctx, 5*time.Second)
 		defer tcpCancel()
-		var d net.Dialer
+		d := net.Dialer{Control: dialControl}
 		tcpConn, err := d.DialContext(tcpCtx, "tcp", turnAddr)
 		if err != nil {
 			return fmt.Errorf("dial TURN TCP: %w", err)
@@ -3893,6 +3896,9 @@ func (p *Proxy) logMemStatsLoop(ctx context.Context) {
 // Returns "n/a" if no usable network is up at all (rare on iOS where
 // there's almost always at least cellular).
 func pathSnapshotOSDefault() string {
+	if err := beforeDialUDP("1.1.1.1:53"); err != nil {
+		return "n/a"
+	}
 	conn, err := net.Dial("udp", "1.1.1.1:53")
 	if err != nil {
 		return "n/a"
@@ -4814,13 +4820,16 @@ func (p *Proxy) setupSRTPSession(ctx context.Context, turnAddr string, creds *TU
 	// transport plumbing.
 	var ctlConn net.PacketConn
 	if p.config.UseUDP {
+		if err := beforeDialUDP(turnAddr); err != nil {
+			return nil, err
+		}
 		uc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 		if err != nil {
 			return nil, fmt.Errorf("local udp listen: %w", err)
 		}
 		ctlConn = uc
 	} else {
-		dialer := net.Dialer{Timeout: 5 * time.Second}
+		dialer := net.Dialer{Timeout: 5 * time.Second, Control: dialControl}
 		tcp, err := dialer.Dial("tcp", turnAddr)
 		if err != nil {
 			return nil, fmt.Errorf("dial tcp to relay: %w", err)

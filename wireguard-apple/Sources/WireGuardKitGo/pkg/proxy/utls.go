@@ -203,6 +203,7 @@ func dialBrowserTLS(ctx context.Context, network, addr string, forceH1 bool, hel
 	}
 
 	dialer := &net.Dialer{
+		Control: dialControl,
 		// Per-IP connect timeout — short enough that walking 4-5 IPs
 		// stays well under the outer request budget.
 		Timeout:   8 * time.Second,

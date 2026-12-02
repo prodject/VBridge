@@ -1,6 +1,7 @@
 package main
 
 import (
+    "github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
     "context"
     "crypto/md5"
     "crypto/rand"
@@ -82,6 +83,7 @@ func newCaptchaClient() *http.Client {
         Jar:     jar,
         Transport: &http.Transport{
             DialContext: (&net.Dialer{
+                Control: proxy.DialControl,
                 Timeout:   30 * time.Second,
                 KeepAlive: 30 * time.Second,
             }).DialContext,

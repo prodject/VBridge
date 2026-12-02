@@ -4,30 +4,37 @@ set -eu
 LABEL="com.prodject.vbridge.helper"
 PLIST="/Library/LaunchDaemons/${LABEL}.plist"
 HELPER="/Library/PrivilegedHelperTools/${LABEL}"
+CLEANER="/Library/Application Support/VBridge Uninstall/network-cleanup"
 STATE_DIR="/Library/Application Support/VBridge"
 ROUTE_STATE="${STATE_DIR}/active-route.json"
 SHARED_DIR="/Users/Shared/VBridge"
 
-interface_name=""
-default_gateway=""
-if [ -f "$ROUTE_STATE" ]; then
-  interface_name="$(/usr/bin/plutil -extract InterfaceName raw "$ROUTE_STATE" 2>/dev/null || true)"
-  default_gateway="$(/usr/bin/plutil -extract DefaultGateway raw "$ROUTE_STATE" 2>/dev/null || true)"
-fi
-
+# SIGTERM lets a current helper close its tunnel and undo its own journal.
 /bin/launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || \
   /bin/launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
 
-if [ -n "$interface_name" ]; then
-  /sbin/route delete -net 0.0.0.0/1 -interface "$interface_name" >/dev/null 2>&1 || true
-  /sbin/route delete -net 128.0.0.0/1 -interface "$interface_name" >/dev/null 2>&1 || true
-fi
-if ! /sbin/route -n get default >/dev/null 2>&1 && [ -n "$default_gateway" ]; then
-  /sbin/route add default "$default_gateway" >/dev/null 2>&1 || true
+if [ -x "$CLEANER" ]; then
+  cleaned=no
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if "$CLEANER" --cleanup; then
+      cleaned=yes
+      break
+    fi
+    /bin/sleep 1
+  done
+  if [ "$cleaned" != yes ]; then
+    echo "VBridge network cleanup failed. Helper and journal retained; retry uninstall." >&2
+    exit 1
+  fi
+elif [ -f "${STATE_DIR}/network-state.json" ] || [ -f "$ROUTE_STATE" ]; then
+  echo "VBridge cleanup tool is missing. Reinstall the current helper to clean its journal." >&2
+  exit 1
 fi
 
 /bin/rm -f "$HELPER" "$PLIST"
 /bin/rm -rf "$STATE_DIR"
+/bin/rm -f "$CLEANER"
+/bin/rmdir "/Library/Application Support/VBridge Uninstall" >/dev/null 2>&1 || true
 /bin/rm -f \
   "$SHARED_DIR/vpn_tunnel.log" \
   "$SHARED_DIR/helper.stderr.log" \

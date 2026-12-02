@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
 	"github.com/google/uuid"
 )
 
@@ -107,7 +108,7 @@ func getVKCredsOnce(ctx context.Context, hash string) (*turnCred, error) {
 			Timeout: 20 * time.Second,
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
-				DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+				DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: proxy.DialControl}).DialContext,
 				ForceAttemptHTTP2:     true,
 				MaxIdleConns:          100,
 				MaxIdleConnsPerHost:   100,

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
 	"github.com/pion/logging"
 	"github.com/pion/turn/v5"
 )
@@ -97,6 +98,9 @@ func csqttTURNAddress(cred *turnCred, workerID int, hostOverride, portOverride s
 func dialCSQTTRelay(ctx context.Context, address, user, password string, peer *net.UDPAddr, useUDP bool) (*csqttRelayConn, error) {
 	var control net.PacketConn
 	if useUDP {
+		if err := proxy.BeforeDialUDP(address); err != nil {
+			return nil, err
+		}
 		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
 		if err != nil {
 			return nil, err
@@ -105,7 +109,7 @@ func dialCSQTTRelay(ctx context.Context, address, user, password string, peer *n
 		_ = conn.SetWriteBuffer(625 * 1024)
 		control = conn
 	} else {
-		conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+		conn, err := (&net.Dialer{Timeout: 5 * time.Second, Control: proxy.DialControl}).DialContext(ctx, "tcp", address)
 		if err != nil {
 			return nil, err
 		}

@@ -30,6 +30,33 @@ jobs:
       - name: Test database migration and restore
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s script/tests -p "test_wdtt_database_migration.py" -v
 
+  test-csqtt-network:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: wireguard-apple/Sources/WireGuardKitGo/go.sum
+      - name: Test CSQTT imports and VK authorization
+        run: |
+          sh script/test_csqtt_link_import.sh
+          sh script/test_csqtt_authorization.sh
+          python3 script/test_csqtt_admin_models.py
+      - name: Test network ownership and CSQTT protocol
+        working-directory: wireguard-apple/Sources/WireGuardKitGo
+        run: |
+          go test -race ./pkg/netguard ./pkg/csqtt25 ./pkg/proxy
+          go test -race -run '^TestCSQTT' .
+      - name: Test deployment transactions and packaging boundaries
+        run: |
+          python3 -m unittest discover -s script/tests -p "test_csqtt_deploy.py" -v
+          python3 -m unittest discover -s script/tests -p "test_macos_network_safety.py" -v
+      - name: Check standalone helper compilation
+        working-directory: wireguard-apple/Sources/WireGuardKitGo
+        run: go build -tags vbridge_helper -o "$RUNNER_TEMP/vbridge-helper-check" .
+
   prepare-version:
     runs-on: ubuntu-latest
     outputs:
@@ -58,7 +85,7 @@ jobs:
           echo "app_build=$APP_BUILD" >> "$GITHUB_OUTPUT"
 
   build-ios:
-    needs: [prepare-version, test-simple-backups]
+    needs: [prepare-version, test-simple-backups, test-csqtt-network]
     runs-on: macos-26
     timeout-minutes: 90
 
@@ -260,7 +287,7 @@ jobs:
           files: ${{ steps.package.outputs.ipa_path }}
 
   build-macos:
-    needs: [prepare-version, test-simple-backups]
+    needs: [prepare-version, test-simple-backups, test-csqtt-network]
     runs-on: macos-26
     timeout-minutes: 90
     env:
@@ -414,6 +441,9 @@ jobs:
 
           rm -rf "$UNINSTALLER_ROOT" "$UNINSTALLER_SCRIPTS"
           mkdir -p "$UNINSTALLER_ROOT" "$UNINSTALLER_SCRIPTS"
+          # Use this release's cleaner; old installed helpers ignore --cleanup.
+          mkdir -p "$UNINSTALLER_ROOT/Library/Application Support/VBridge Uninstall"
+          ditto "${{ steps.build_helper.outputs.helper_path }}" "$UNINSTALLER_ROOT/Library/Application Support/VBridge Uninstall/network-cleanup"
           ditto "packaging/macos-helper-uninstaller/postinstall" "$UNINSTALLER_SCRIPTS/postinstall"
           chmod 755 "$UNINSTALLER_SCRIPTS/postinstall"
 

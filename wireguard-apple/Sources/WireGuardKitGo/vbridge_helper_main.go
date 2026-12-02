@@ -14,13 +14,16 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/amnezia-vpn/amneziawg-apple/pkg/netguard"
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/turnbind"
 	"golang.zx2c4.com/wireguard/device"
@@ -78,28 +81,66 @@ type activeTunnel struct {
 	interfaceName  string
 	turnServerIP   string
 	defaultGateway string
-	routesApplied  bool
 	stopMonitor    func()
 }
 
-type routeState struct {
-	InterfaceName  string `json:"interfaceName"`
-	TurnServerIP   string `json:"turnServerIP"`
-	DefaultGateway string `json:"defaultGateway"`
+const networkStatePath = stateDir + "/network-state.json"
+
+var helperNetwork atomic.Pointer[netguard.Manager]
+
+type helperSetup struct{ cancel context.CancelFunc }
+type helperServer struct {
+	mu      sync.Mutex
+	active  *activeTunnel
+	setupMu sync.Mutex
+	setup   *helperSetup
 }
 
-type helperServer struct {
-	mu     sync.Mutex
-	active *activeTunnel
+func (s *helperServer) cancelSetup() {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if s.setup != nil {
+		s.setup.cancel()
+	}
+}
+func (s *helperServer) beginSetup(parent context.Context) (context.Context, func()) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if s.setup != nil {
+		s.setup.cancel()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	attempt := &helperSetup{cancel: cancel}
+	s.setup = attempt
+	return ctx, func() {
+		cancel()
+		s.setupMu.Lock()
+		defer s.setupMu.Unlock()
+		if s.setup == attempt {
+			s.setup = nil
+		}
+	}
 }
 
 func main() {
 	setupLogging()
 	log.Printf("vbridge-helper starting on %s", listenAddress)
-	cleanupPersistedRoutes()
-	cleanupStaleVBridgeSplitRoutes()
-	repairDefaultGatewayIfMissing()
+	unlock, err := lockHelperProcess()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer unlock()
+	if err := netguard.Recover(networkStatePath, runNetworkCommand); err != nil {
+		log.Fatal(err)
+	}
+	if err := netguard.RecoverLegacy(routeStatePath, runNetworkCommand); err != nil {
+		log.Fatal(err)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--cleanup" {
+		return
+	}
 
+	configureHelperResolver()
 	server := &helperServer{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/tunnel/start", server.handleStart)
@@ -111,6 +152,18 @@ func main() {
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		server.cancelSetup()
+		server.mu.Lock()
+		server.stopLocked()
+		server.mu.Unlock()
+		closeCtx, end := context.WithTimeout(context.Background(), 5*time.Second)
+		defer end()
+		_ = httpServer.Shutdown(closeCtx)
+	}()
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("vbridge-helper stopped: %v", err)
 	}
@@ -143,6 +196,8 @@ func (s *helperServer) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setupCtx, endSetup := s.beginSetup(r.Context())
+	defer endSetup()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -150,13 +205,32 @@ func (s *helperServer) handleStart(w http.ResponseWriter, r *http.Request) {
 		s.stopLocked()
 	}
 
-	tunnel, err := startTunnel(r.Context(), cfg)
+	routes, err := beginHelperNetwork()
 	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	tunnel, err := startTunnel(setupCtx, cfg)
+	if err != nil {
+		finishHelperNetwork(routes)
 		log.Printf("start failed: %v", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Monitoring applies to every transport, not just CSQTT, and starts
+	// before bootstrap in beginHelperNetwork. Finish owns its stop/undo.
+	tunnel.stopMonitor = func() { finishHelperNetwork(routes) }
 	s.active = tunnel
+	if tunnel.csqtt != nil {
+		go func() {
+			<-tunnel.csqtt.doneCh
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.active == tunnel {
+				s.stopLocked()
+			}
+		}()
+	}
 
 	writeJSON(w, map[string]string{
 		"status":       "started",
@@ -175,6 +249,7 @@ func (s *helperServer) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.cancelSetup()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopLocked()
@@ -207,11 +282,7 @@ func (s *helperServer) stopLocked() {
 	t := s.active
 	s.active = nil
 
-	if t.stopMonitor != nil {
-		t.stopMonitor()
-	}
 	log.Printf("stopping tunnel interface=%s turn=%s", t.interfaceName, t.turnServerIP)
-	cleanupRoutes(t.interfaceName, t.turnServerIP)
 	if t.proxy != nil {
 		t.proxy.StopWithTimeout(2 * time.Second)
 	}
@@ -221,7 +292,9 @@ func (s *helperServer) stopLocked() {
 	if t.device != nil {
 		t.device.Close()
 	}
-	clearRouteState()
+	if t.stopMonitor != nil {
+		t.stopMonitor()
+	}
 }
 
 func startTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activeTunnel, error) {
@@ -261,15 +334,10 @@ func startSRTPTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 	var dev *device.Device
 	var interfaceName string
 	var turnServerIP string
-	routesApplied := false
 	startSucceeded := false
 	defer func() {
 		if startSucceeded {
 			return
-		}
-		if routesApplied || interfaceName != "" || turnServerIP != "" {
-			cleanupRoutes(interfaceName, turnServerIP)
-			clearRouteState()
 		}
 		if dev != nil {
 			dev.Close()
@@ -279,6 +347,7 @@ func startSRTPTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 		p.StopWithTimeout(2 * time.Second)
 	}()
 
+	helperPath.Store(&helperPathTarget{p: p})
 	errCh := make(chan error, 1)
 	go func() { errCh <- p.Start() }()
 	if err := waitBootstrap(ctx, p, errCh, 120*time.Second); err != nil {
@@ -301,6 +370,11 @@ func startSRTPTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 	if err != nil {
 		return nil, fmt.Errorf("read SRTP utun name: %w", err)
 	}
+	if routes := helperNetwork.Load(); routes != nil {
+		if err := routes.SetTunnel(cfg.WGAddress); err != nil {
+			return nil, err
+		}
+	}
 	if err := configureInterface(interfaceName, cfg.WGAddress, mtu); err != nil {
 		return nil, err
 	}
@@ -315,11 +389,15 @@ func startSRTPTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 	if err := dev.Up(); err != nil {
 		return nil, fmt.Errorf("SRTP wireguard up: %w", err)
 	}
+	if err := waitHelperHandshake(ctx, dev, 30*time.Second); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := applyRoutes(interfaceName, turnServerIP, defaultGateway); err != nil {
 		return nil, err
 	}
-	routesApplied = true
-	writeRouteState(interfaceName, turnServerIP, defaultGateway)
 
 	if cfg.WGDNS != "" {
 		log.Printf("SRTP DNS requested by profile: %s (not applied globally by helper yet)", cfg.WGDNS)
@@ -332,7 +410,6 @@ func startSRTPTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 		interfaceName:  interfaceName,
 		turnServerIP:   turnServerIP,
 		defaultGateway: defaultGateway,
-		routesApplied:  true,
 	}, nil
 }
 
@@ -361,15 +438,10 @@ func startWDTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 	var dev *device.Device
 	var interfaceName string
 	var turnServerIP string
-	routesApplied := false
 	startSucceeded := false
 	defer func() {
 		if startSucceeded {
 			return
-		}
-		if routesApplied || interfaceName != "" || turnServerIP != "" {
-			cleanupRoutes(interfaceName, turnServerIP)
-			clearRouteState()
 		}
 		if dev != nil {
 			dev.Close()
@@ -379,6 +451,7 @@ func startWDTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 		p.StopWithTimeout(2 * time.Second)
 	}()
 
+	helperPath.Store(&helperPathTarget{p: p})
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- p.Start()
@@ -412,6 +485,11 @@ func startWDTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 		return nil, fmt.Errorf("read utun name: %w", err)
 	}
 
+	if routes := helperNetwork.Load(); routes != nil {
+		if err := routes.SetTunnel(provision.Address); err != nil {
+			return nil, err
+		}
+	}
 	if err := configureInterface(interfaceName, provision.Address, mtu); err != nil {
 		return nil, err
 	}
@@ -426,11 +504,15 @@ func startWDTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 	if err := dev.Up(); err != nil {
 		return nil, fmt.Errorf("wireguard up: %w", err)
 	}
+	if err := waitHelperHandshake(ctx, dev, 30*time.Second); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := applyRoutes(interfaceName, turnServerIP, defaultGateway); err != nil {
 		return nil, err
 	}
-	routesApplied = true
-	writeRouteState(interfaceName, turnServerIP, defaultGateway)
 
 	if provision.DNS != "" {
 		log.Printf("DNS requested by server: %s (not applied globally by helper yet)", provision.DNS)
@@ -444,7 +526,6 @@ func startWDTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*active
 		interfaceName:  interfaceName,
 		turnServerIP:   turnServerIP,
 		defaultGateway: defaultGateway,
-		routesApplied:  routesApplied,
 	}, nil
 }
 
@@ -492,6 +573,7 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 	if err != nil {
 		return nil, err
 	}
+	helperPath.Store(&helperPathTarget{r: runtime})
 	runtime.Start()
 	stopSetup := context.AfterFunc(ctx, runtime.cancel)
 	defer stopSetup()
@@ -499,15 +581,10 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 	var tunDevice tun.Device
 	var interfaceName string
 	var turnServerIP string
-	routesApplied := false
 	startSucceeded := false
 	defer func() {
 		if startSucceeded {
 			return
-		}
-		if routesApplied || interfaceName != "" || turnServerIP != "" {
-			cleanupRoutes(interfaceName, turnServerIP)
-			clearRouteState()
 		}
 		if tunDevice != nil {
 			_ = tunDevice.Close()
@@ -539,6 +616,11 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 	if err != nil {
 		return nil, fmt.Errorf("read CSQTT utun name: %w", err)
 	}
+	if routes := helperNetwork.Load(); routes != nil {
+		if err := routes.SetTunnel(provision.Address); err != nil {
+			return nil, err
+		}
+	}
 	if err := configureInterface(interfaceName, provision.Address, mtu); err != nil {
 		return nil, err
 	}
@@ -547,11 +629,12 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 		_ = tunDevice.Close()
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := applyRoutes(interfaceName, turnServerIP, defaultGateway); err != nil {
 		return nil, err
 	}
-	routesApplied = true
-	writeRouteState(interfaceName, turnServerIP, defaultGateway)
 
 	if provision.DNS != "" {
 		log.Printf("CSQTT DNS requested by server: %s (not applied globally by helper yet)", provision.DNS)
@@ -560,11 +643,9 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 	startSucceeded = true
 	return &activeTunnel{
 		csqtt:          runtime,
-		stopMonitor:    monitorCSQTTNetwork(runtime, interfaceName, turnServerIP),
 		interfaceName:  interfaceName,
 		turnServerIP:   turnServerIP,
 		defaultGateway: defaultGateway,
-		routesApplied:  true,
 	}, nil
 }
 
@@ -677,143 +758,19 @@ func configureInterface(interfaceName, address string, mtu int) error {
 }
 
 func applyRoutes(interfaceName, turnServerIP, defaultGateway string) error {
-	if defaultGateway != "" && turnServerIP != "" {
-		if err := runCommand("route", "add", "-host", turnServerIP, defaultGateway); err != nil {
-			return fmt.Errorf("add TURN host route: %w", err)
-		}
+	routes := helperNetwork.Load()
+	if routes == nil {
+		return errors.New("no owned network session")
 	}
-	if err := runCommand("route", "add", "-net", "0.0.0.0/1", "-interface", interfaceName); err != nil {
-		cleanupRoutes(interfaceName, turnServerIP)
-		return fmt.Errorf("add lower-half tunnel route: %w", err)
+	if err := routes.Pin("udp4", net.JoinHostPort(turnServerIP, "3478")); err != nil {
+		return err
 	}
-	if err := runCommand("route", "add", "-net", "128.0.0.0/1", "-interface", interfaceName); err != nil {
-		cleanupRoutes(interfaceName, turnServerIP)
-		return fmt.Errorf("add upper-half tunnel route: %w", err)
-	}
-	return nil
-}
-
-func cleanupRoutes(interfaceName, turnServerIP string) {
-	if turnServerIP != "" {
-		runCommand("route", "delete", "-host", turnServerIP)
-	}
-	if interfaceName != "" {
-		runCommand("route", "delete", "-net", "0.0.0.0/1", "-interface", interfaceName)
-		runCommand("route", "delete", "-net", "128.0.0.0/1", "-interface", interfaceName)
-	}
-}
-
-func writeRouteState(interfaceName, turnServerIP, defaultGateway string) {
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
-		log.Printf("write route state mkdir failed: %v", err)
-		return
-	}
-	data, err := json.Marshal(routeState{
-		InterfaceName:  interfaceName,
-		TurnServerIP:   turnServerIP,
-		DefaultGateway: defaultGateway,
-	})
-	if err != nil {
-		log.Printf("write route state marshal failed: %v", err)
-		return
-	}
-	if err := os.WriteFile(routeStatePath, data, 0o644); err != nil {
-		log.Printf("write route state failed: %v", err)
-	}
-}
-
-func cleanupPersistedRoutes() {
-	data, err := os.ReadFile(routeStatePath)
-	if err != nil {
-		return
-	}
-	var state routeState
-	if err := json.Unmarshal(data, &state); err != nil {
-		log.Printf("route state invalid, removing: %v", err)
-		clearRouteState()
-		return
-	}
-	log.Printf("cleaning persisted route state interface=%s turn=%s", state.InterfaceName, state.TurnServerIP)
-	cleanupRoutes(state.InterfaceName, state.TurnServerIP)
-	clearRouteState()
-}
-
-func clearRouteState() {
-	if err := os.Remove(routeStatePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("remove route state failed: %v", err)
-	}
-}
-
-func cleanupStaleVBridgeSplitRoutes() {
-	for i := 0; i < 32; i++ {
-		interfaceName := fmt.Sprintf("utun%d", i)
-		runCommand("route", "delete", "-net", "0.0.0.0/1", "-interface", interfaceName)
-		runCommand("route", "delete", "-net", "128.0.0.0/1", "-interface", interfaceName)
-	}
+	return routes.Activate(interfaceName)
 }
 
 func currentDefaultGateway() (string, error) {
-	out, err := exec.Command("route", "-n", "get", "default").CombinedOutput()
-	if err != nil {
-		if router := dhcpRouter(); router != "" {
-			return router, nil
-		}
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "gateway:") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "gateway:")), nil
-		}
-	}
-	if router := dhcpRouter(); router != "" {
-		return router, nil
-	}
-	return "", errors.New("gateway not found in route output or DHCP router options")
-}
-
-func repairDefaultGatewayIfMissing() {
-	if gateway, err := routeDefaultGateway(); err == nil && gateway != "" {
-		return
-	}
-	router := dhcpRouter()
-	if router == "" {
-		log.Printf("default gateway repair skipped: DHCP router not found")
-		return
-	}
-	if err := runCommand("route", "add", "default", router); err != nil {
-		log.Printf("default gateway repair failed via %s: %v", router, err)
-		return
-	}
-	log.Printf("default gateway repaired via DHCP router %s", router)
-}
-
-func routeDefaultGateway() (string, error) {
-	out, err := exec.Command("route", "-n", "get", "default").CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "gateway:") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "gateway:")), nil
-		}
-	}
-	return "", errors.New("gateway not found in route output")
-}
-
-func dhcpRouter() string {
-	for _, interfaceName := range []string{"en0", "en1", "en2", "bridge100"} {
-		out, err := exec.Command("ipconfig", "getoption", interfaceName, "router").CombinedOutput()
-		if err != nil {
-			continue
-		}
-		router := strings.TrimSpace(string(out))
-		if net.ParseIP(router) != nil {
-			return router
-		}
-	}
-	return ""
+	gateway, err := readHelperGateway()
+	return gateway.IP, err
 }
 
 func splitCIDR(address string) (string, int, error) {
@@ -867,15 +824,8 @@ func persistedDeviceID() (string, error) {
 }
 
 func runCommand(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
-	}
-	if len(output) > 0 {
-		log.Printf("%s %s: %s", name, strings.Join(args, " "), strings.TrimSpace(string(output)))
-	}
-	return nil
+	_, err := runNetworkCommand(append([]string{name}, args...))
+	return err
 }
 
 func isLoopbackRemote(r *http.Request) bool {

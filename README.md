@@ -287,3 +287,36 @@ This project was made possible thanks to the work of the open-source community. 
 * [proxy-turn-vk-android](https://github.com/amurcanov/proxy-turn-vk-android) — Licensed under the GPL-3.0.
 * [proxy-turn-vk-android-server-fix](https://github.com/michaillepichow/proxy-turn-vk-android-server-fix) — Licensed under the GPL-3.0.
 * [WDTT-Plus](https://github.com/Ivan4537/WDTT-Plus) — Source reference for the migrated WDTT server-management model, admin flows, and client transfer/share compatibility.
+
+## macOS network ownership
+
+The macOS helper follows the networking principles of
+[vk-turn-proxy-console](https://github.com/anton48/vk-turn-proxy-ios/tree/0fddeef5b70044a0cf9bcd9fe093edfc4956d8c6/tools/vk-turn-proxy-console):
+the physical default stays intact, and only the helper's two IPv4 /1 routes
+capture traffic. WireGuard transports wait for a successful end-to-end
+handshake first; CSQTT waits for its authenticated configuration/bootstrap.
+The reference console itself uses SRTP + WireGuard, not CSQTT raw IP.
+
+Every resolved TURN/VK/captcha destination is pinned before dialing, including
+new relays after a network change. Incoming SSH sessions and physical DNS
+servers are preserved. The helper has its own Go DNS resolver, so an existing
+local DNS forwarder cannot create a bootstrap dependency on the VPN. System
+DNS settings and IPv6 routes remain unchanged; this does not add DNS/IPv6 leak
+prevention. IPv4 physical gateways are supported; a default through another
+VPN or without an IPv4 gateway is refused rather than rewritten.
+
+Installer scripts do not sweep utun interfaces or reconstruct default routes.
+The helper atomically journals owned changes before mutation, serializes
+sessions with a process lock, and checks route ownership before cleanup.
+Failed undo records remain for retry. Crash recovery never deletes routes by
+an old utun number that another VPN may have reused. The uninstaller ships a
+matching cleanup binary, including for installations whose old helper did not
+support `--cleanup`, and keeps state if cleanup fails.
+
+The `test-csqtt-network` GitHub Actions job tests journal failure, conflicting
+routes, crash recovery, lost bypasses, teardown ordering, protocol, import,
+VK authorization and deployment. Both release builds depend on that job.
+The final real-server, sleep/handover and concurrent-VPN checks still require
+a device/VPS; automated mocks do not establish live-network stability.
+Implementation/source comparison: `pkg/netguard/UPSTREAM.md` under
+`wireguard-apple/Sources/WireGuardKitGo`. iOS continues to use Network Extension.
