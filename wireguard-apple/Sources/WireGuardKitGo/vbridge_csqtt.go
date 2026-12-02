@@ -21,6 +21,7 @@ import (
 
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/csqtt25"
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 )
 
@@ -93,6 +94,7 @@ type csqttRuntime struct {
 	droppedDown  atomic.Int64
 	turnServerIP atomic.Value
 	dial         func(context.Context, csqtt25.ClientConfig) (csqttEngine, error)
+	openTUN      func(*os.File, int) (tun.Device, error)
 }
 
 var csqttStartError struct {
@@ -176,7 +178,8 @@ func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
 		ctx: ctx, cancel: cancel, peerAddr: peerAddr, hashes: hashes,
 		config: config, localPort: localPort, workerCount: workers,
 		readyCh: make(chan struct{}), doneCh: make(chan struct{}),
-		down: make(chan []byte, csqttDownQueue),
+		down:    make(chan []byte, csqttDownQueue),
+		openTUN: tun.CreateTUNFromFile,
 		dial: func(ctx context.Context, cfg csqtt25.ClientConfig) (csqttEngine, error) {
 			return csqtt25.Dial(ctx, cfg)
 		},
@@ -478,8 +481,16 @@ func (r *csqttRuntime) AttachTUN(fd int32) error {
 	if err != nil {
 		return fmt.Errorf("csqtt 2.5: dup tun: %w", err)
 	}
+	// Let Go's poller wake an idle reader when the tunnel closes. Set this
+	// before os.NewFile so it registers the descriptor as non-blocking.
+	if err := unix.SetNonblock(dup, true); err != nil {
+		_ = unix.Close(dup)
+		return fmt.Errorf("csqtt 2.5: nonblocking tun: %w", err)
+	}
 	file := os.NewFile(uintptr(dup), "/dev/tun")
-	device, err := tun.CreateTUNFromFile(file, csqttDefaultMTU)
+	// NetworkExtension already applied the provisioned MTU. A positive value
+	// asks wireguard-go to set it again via ioctl, which iOS denies (EPERM).
+	device, err := r.openTUN(file, 0)
 	if err != nil {
 		_ = file.Close()
 		return err

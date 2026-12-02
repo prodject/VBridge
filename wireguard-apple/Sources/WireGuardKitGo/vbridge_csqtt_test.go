@@ -18,6 +18,7 @@ import (
 
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/csqtt25"
 	"github.com/pion/turn/v5"
+	"golang.org/x/sys/unix"
 )
 
 type csqttTestEngine struct {
@@ -514,6 +515,80 @@ func (d *csqttTestTUN) Write(bufs [][]byte, offset int) (int, error) {
 		}
 	}
 	return len(bufs), nil
+}
+
+// A real NetworkExtension owns MTU configuration and the original fd. The
+// opener seam reproduces iOS's EPERM for any attempt to configure MTU in Go.
+func TestCSQTT25AttachPreservesSystemMTUAndOriginalFD(t *testing.T) {
+	for _, failOpen := range []bool{false, true} {
+		t.Run(fmt.Sprintf("openFailure=%v", failOpen), func(t *testing.T) {
+			r := csqttTestRuntime(t)
+			original, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer original.Close()
+			defer writer.Close()
+			originalFD := int(original.Fd())
+			if err := unix.SetNonblock(originalFD, false); err != nil {
+				t.Fatal(err)
+			}
+			openedFD := -1
+			openError := errors.New("test TUN open failure")
+			device := &csqttTestTUN{up: make(chan []byte), down: make(chan []byte), stopped: make(chan struct{})}
+			r.openTUN = func(file *os.File, mtu int) (tun.Device, error) {
+				// Fd() temporarily switches an os.File back to blocking mode;
+				// use SyscallConn to inspect the flags without changing them.
+				raw, err := file.SyscallConn()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var flags int
+				if err := raw.Control(func(fd uintptr) {
+					openedFD = int(fd)
+					flags, err = unix.FcntlInt(fd, unix.F_GETFL, 0)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if openedFD == originalFD || flags&unix.O_NONBLOCK == 0 {
+					t.Fatal("TUN fd was not duplicated and made non-blocking")
+				}
+				if mtu != 0 {
+					return nil, unix.EPERM
+				}
+				if failOpen {
+					return nil, openError
+				}
+				t.Cleanup(func() { file.Close() })
+				return device, nil
+			}
+			err = r.AttachTUN(int32(originalFD))
+			if failOpen {
+				if !errors.Is(err, openError) {
+					t.Fatalf("unexpected open error: %v", err)
+				}
+				if _, err := unix.FcntlInt(uintptr(openedFD), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+					t.Fatal("failed opener leaked the duplicate")
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("system-configured MTU must not require privileged ioctl: %v", err)
+				}
+				r.Stop()
+				select {
+				case <-device.stopped:
+				default:
+					t.Fatal("attached TUN was not closed on stop")
+				}
+			}
+			if _, err := unix.FcntlInt(uintptr(originalFD), unix.F_GETFD, 0); err != nil {
+				t.Fatalf("provider's original fd was closed: %v", err)
+			}
+		})
+	}
 }
 
 func TestCSQTT25TUNPumpPreservesIPPacketsAndStops(t *testing.T) {
