@@ -163,6 +163,22 @@ unsupported. Import saves a profile; it does not start a connection.
 Run `sh script/test_csqtt_link_import.sh` on macOS to validate the importer
 against Go-generated vectors. Set `GO_BIN` to also regenerate and compare them.
 
+VK login is **not a requirement of CSQTT 2.5**. The [upstream iOS client](https://github.com/anton48/vk-turn-proxy-ios/blob/0fddeef5b70044a0cf9bcd9fe093edfc4956d8c6/VKTurnProxy/VKTurnProxy/ContentView.swift#L633)
+makes cookie-based account authentication optional. VBridge's hash links retain the
+anonymous VK/TURN bootstrap and captcha flow; a saved VK login is not required.
+For token links, VBridge reads that profile's token from Keychain and uses
+`calls.start` to obtain a call before TURN bootstrap, including when TURN
+credentials are cached. This uses the existing call-creation API; it does not
+implement the Rust client's JS account credential broker or the upstream iOS
+cookie-based TURN mode. A missing/rejected token stops the connection and
+allows importing a fresh link or signing in through VBridge's existing VK
+login/OAuth flow. A fresh token replaces only that profile's Keychain entry;
+network/permission failures do not silently fall back to inherited calls.
+Tokens are sent in POST bodies to VK, with no redirects or response diagnostics
+containing the token. Cancellation prevents a late response from starting a
+tunnel. Run `sh script/test_csqtt_authorization.sh` for mocked VK API and
+connection authorization tests; live VK/device verification is still required.
+
 Saving a finite validity period in Edit sets it from the current time, as the
 server API specifies; **Extend** adds days to the existing expiry (or from now
 for expired access). Creating a client removes expired entries on the server.

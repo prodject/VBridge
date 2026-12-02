@@ -13,6 +13,11 @@ struct SettingsSheet: Identifiable {
     let isNew: Bool
 }
 
+private struct CSQTTAuthorizationRequest: Identifiable {
+    let id = UUID()
+    let profileID: UUID
+}
+
 private struct ConnectionPingSample: Equatable {
     let name: String
     let latencyMs: Int?
@@ -429,6 +434,13 @@ struct ContentView: View {
     @State private var alertMessage = ""
     @State private var connectWatchdogTask: Task<Void, Never>?
     @State private var isPreparingTunnelStart = false
+    @State private var connectionPreparationTask: Task<Void, Never>?
+    @State private var connectionPreparationGate = ConnectionPreparationGate()
+    @State private var csqttAuthorizationProfileID: UUID?
+    @State private var showCSQTTAuthorizationAlert = false
+    @State private var csqttAuthorizationRequest: CSQTTAuthorizationRequest?
+    @State private var csqttReconnectAfterAuthorization: UUID?
+    @State private var csqttAuthorizationSaveError: String?
     @State private var settingsSheet: SettingsSheet?
     @State private var showSplitTunnelSheet = false
     @State private var showDeploySheet = false
@@ -546,6 +558,14 @@ struct ContentView: View {
                     }
                 )
             }
+            .sheet(item: $csqttAuthorizationRequest, onDismiss: resumeAfterCSQTTAuthorization) { request in
+                CSQTTAuthorizationView(onToken: { token in
+                    saveCSQTTAuthorization(token: token, request: request)
+                }, onCancel: {
+                    csqttReconnectAfterAuthorization = nil
+                    csqttAuthorizationRequest = nil
+                })
+            }
             .sheet(isPresented: $showConnectionQRScanner) {
                 NavigationStack {
                     WireGuardQRScannerView(onCode: { code in
@@ -646,6 +666,17 @@ struct ContentView: View {
                 Button("OK", role: .cancel) { }
             } message: {
                 Text(alertMessage)
+            }
+            .alert("VK Authorization Required", isPresented: $showCSQTTAuthorizationAlert) {
+                Button("Sign in to VK") {
+                    guard let id = csqttAuthorizationProfileID,
+                          store.selectedProfileID == id,
+                          store.profiles.contains(where: { $0.id == id && $0.transportMode == .csqtt && $0.csqttHasAccessToken }) else { return }
+                    csqttAuthorizationRequest = CSQTTAuthorizationRequest(profileID: id)
+                }
+                Button("Cancel", role: .cancel) { csqttAuthorizationProfileID = nil }
+            } message: {
+                Text(CSQTTAuthorizationError.required.localizedDescription)
             }
             .alert("Update Server Available", isPresented: $showWDTTServerUpdatePrompt) {
                 Button("Update With Safe Data") {
@@ -1101,7 +1132,8 @@ struct ContentView: View {
     }
 
     private func validateConfig(_ profile: VPNProfile) -> String? {
-        if profile.vkLink.isEmpty {
+        if profile.vkLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !(profile.transportMode == .csqtt && profile.csqttHasAccessToken) {
             return "Please provide a valid VK call URL or hash."
         }
         if profile.peerAddr.isEmpty {
@@ -1128,6 +1160,11 @@ struct ContentView: View {
     private func toggleTunnel(resetCaptchaRecoveryState: Bool = true) {
         if vpnStatus == .connected || vpnStatus == .connecting || vpnStatus == .reasserting {
             SharedLogger.info("User requested stop (status: \(vpnStatus.rawValue))")
+            let wasPreparing = isPreparingTunnelStart
+            connectionPreparationTask?.cancel()
+            connectionPreparationTask = nil
+            connectionPreparationGate.cancel()
+            completePreBootstrapCaptcha(.dismissed)
             isPreparingTunnelStart = false
             isUserInitiatedDisconnect = true
             cancelConnectWatchdog()
@@ -1150,7 +1187,11 @@ struct ContentView: View {
 #if targetEnvironment(macCatalyst)
             applyVPNStatus(.disconnected)
 #else
-            vpnStatus = .disconnecting
+            if wasPreparing {
+                applyVPNStatus(.disconnected)
+            } else {
+                vpnStatus = .disconnecting
+            }
 #endif
         } else {
             guard let profile = store.selectedProfile else { return }
@@ -1182,35 +1223,78 @@ struct ContentView: View {
         let effectiveListenAddr = resolvedListenAddress(from: profile.listenAddr)
         tetherProxyPort = extractPort(from: effectiveListenAddr) ?? 9000
         SharedLogger.info("Proxy listen mode: \(tetherProxyEnabled ? "tether" : "local"), addr=\(effectiveListenAddr)")
-        Task {
+        connectionPreparationTask?.cancel()
+        let attemptID = connectionPreparationGate.begin()
+        connectionPreparationTask = Task { @MainActor in
             do {
-                let seededTURN = try await prepareSeededTURNIfNeeded(for: profile)
-                await MainActor.run {
-                    guard vpnStatus == .connecting else { return }
-                    isPreparingTunnelStart = false
-                    startConfiguredTunnel(
-                        profile: profile,
-                        listenAddr: effectiveListenAddr,
-                        configuredThreadCount: configuredThreadCount,
-                        seededTURN: seededTURN
-                    )
-                }
+                let preparedProfile = try await CSQTTConnectionPreparation.prepare(
+                    profile, loadToken: { try CSQTTTokenStore.load(for: $0) },
+                    createCall: { try await VKCallsStartAPI.createCall(accessToken: $0) }
+                )
+                try Task.checkCancellation()
+                let seededTURN = try await prepareSeededTURNIfNeeded(for: preparedProfile)
+                try Task.checkCancellation()
+                guard connectionPreparationGate.contains(attemptID), vpnStatus == .connecting else { return }
+                connectionPreparationTask = nil
+                connectionPreparationGate.cancel()
+                isPreparingTunnelStart = false
+                startConfiguredTunnel(
+                    profile: preparedProfile,
+                    listenAddr: effectiveListenAddr,
+                    configuredThreadCount: configuredThreadCount,
+                    seededTURN: seededTURN
+                )
             } catch {
-                await MainActor.run {
-                    isPreparingTunnelStart = false
-                    cancelConnectWatchdog()
-                    resetSpeedTelemetry()
-                    vpnStatus = .disconnected
-                    SharedLogger.error("Pre-bootstrap failed: \(error.localizedDescription)")
-                    endLiveActivity(profileName: profile.name, immediate: true)
-                    presentConnectionIssue(
-                        title: "Connection Failed",
-                        message: error.localizedDescription
-                    )
-                    refreshWidgetTimelines()
+                guard connectionPreparationGate.contains(attemptID) else { return }
+                connectionPreparationTask = nil
+                connectionPreparationGate.cancel()
+                isPreparingTunnelStart = false
+                cancelConnectWatchdog()
+                resetSpeedTelemetry()
+                vpnStatus = .disconnected
+                SharedLogger.error("Pre-bootstrap failed: \(error.localizedDescription)")
+                endLiveActivity(profileName: profile.name, immediate: true)
+                if error is CSQTTAuthorizationError {
+                    csqttAuthorizationProfileID = profile.id
+                    showCSQTTAuthorizationAlert = true
+                } else if !(error is CancellationError) {
+                    presentConnectionIssue(title: "Connection Failed", message: error.localizedDescription)
                 }
+                refreshWidgetTimelines()
             }
         }
+    }
+
+    private func saveCSQTTAuthorization(token: String, request: CSQTTAuthorizationRequest) {
+        let profileID = request.profileID
+        guard csqttAuthorizationRequest?.id == request.id else { return }
+        guard store.selectedProfileID == profileID,
+              store.profiles.contains(where: { $0.id == profileID && $0.transportMode == .csqtt && $0.csqttHasAccessToken }) else {
+            csqttAuthorizationRequest = nil
+            return
+        }
+        do {
+            try CSQTTTokenStore.save(token, for: profileID)
+            csqttReconnectAfterAuthorization = profileID
+        } catch {
+            csqttAuthorizationSaveError = error.localizedDescription
+        }
+        csqttAuthorizationRequest = nil
+    }
+
+    private func resumeAfterCSQTTAuthorization() {
+        if let message = csqttAuthorizationSaveError {
+            csqttAuthorizationSaveError = nil
+            csqttReconnectAfterAuthorization = nil
+            showAlert(title: "VK Authorization Failed", message: message)
+            return
+        }
+        guard let id = csqttReconnectAfterAuthorization else { return }
+        csqttReconnectAfterAuthorization = nil
+        guard store.selectedProfileID == id, let profile = store.selectedProfile,
+              profile.transportMode == .csqtt, profile.csqttHasAccessToken,
+              vpnStatus == .disconnected || vpnStatus == .invalid else { return }
+        connectTunnel(using: profile, resetCaptchaRecoveryState: true)
     }
 
     private func queueActiveTunnelRestart(using profile: VPNProfile, reason: String) {
@@ -1369,6 +1453,7 @@ struct ContentView: View {
         let linkID = vkLinkID(from: profile.vkLink)
 
         for attempt in 1...5 {
+            try Task.checkCancellation()
             SharedLogger.info("\(transportName) pre-bootstrap probe attempt \(attempt)/5")
             let result = await probeVKCreds(
                 linkID: linkID,
@@ -1380,6 +1465,7 @@ struct ContentView: View {
                 savedAttempt: savedAttempt
             )
 
+            try Task.checkCancellation()
             switch result {
             case .ok(let creds):
                 if !profile.turnHost.isEmpty, !profile.turnPort.isEmpty {
@@ -1441,7 +1527,8 @@ struct ContentView: View {
     }
 
     private func vkLinkID(from value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = value.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+            .first(where: { !$0.isEmpty }) ?? ""
         if let url = URL(string: trimmed), let last = url.pathComponents.last, !last.isEmpty, last != "/" {
             return last
         }
@@ -1594,6 +1681,10 @@ struct ContentView: View {
         let shouldCompleteInitialLoad = markInitialLoadComplete || !hasLoadedInitialStatus
         MacPrivilegedHelperTunnelBackend.fetchStatus { helperStatus in
             let resolvedStatus = helperStatus ?? self.vpnStatus
+            if self.isPreparingTunnelStart, self.vpnStatus == .connecting,
+               resolvedStatus == .disconnected || resolvedStatus == .invalid {
+                return
+            }
             self.reconcileLiveActivityIfNeeded(for: resolvedStatus)
             self.applyVPNStatus(resolvedStatus)
             if shouldCompleteInitialLoad {

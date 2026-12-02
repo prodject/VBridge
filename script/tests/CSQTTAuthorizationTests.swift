@@ -1,0 +1,206 @@
+import Foundation
+
+private var checks = 0
+private func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+    checks += 1
+    if try !condition() { throw NSError(domain: "CSQTTAuthTests", code: checks, userInfo: [NSLocalizedDescriptionKey: message]) }
+}
+
+private final class MockVKProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (Int, Data))?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            let (status, data) = try Self.handler!(request)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status,
+                                                               httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+
+@main
+private struct Tests {
+    static func main() async throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for (header, expiry, valid) in [("remixsid=example", now.addingTimeInterval(60), true),
+                                        ("remixsid=example", now, false),
+                                        ("remixsid=example", now.addingTimeInterval(-1), false),
+                                        ("", now.addingTimeInterval(60), false),
+                                        ("  ", now.addingTimeInterval(60), false),
+                                        ("remixsid=a\r\nInjected: bad", now.addingTimeInterval(60), false)] {
+            let stored = VKCookieStore.Stored(cookieHeader: header, expiry: expiry, savedAt: now)
+            try check(VKCookieStore.isValid(stored, now: now) == valid, "Session validity before opening OAuth")
+        }
+        let token = "vk1.a+b/c==&%#"
+        let call = "https://vk.ru/call/join/abcdefghijklmnop"
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockVKProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var requests: [URLRequest] = []
+        let success = try JSONSerialization.data(withJSONObject: ["response": ["join_link": call]])
+        MockVKProtocol.handler = { request in
+            requests.append(request)
+            return (200, success)
+        }
+        let created = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+        try check(created == call && requests.count == 1, "Call creation")
+        let request = requests[0]
+        try check(request.httpMethod == "POST" && request.url?.absoluteString == "https://api.vk.ru/method/calls.start", "Token excluded from URL")
+        let bodyData: Data
+        if let data = request.httpBody {
+            bodyData = data
+        } else if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let size = stream.read(&buffer, maxLength: buffer.count)
+                guard size > 0 else { break }
+                data.append(contentsOf: buffer.prefix(size))
+            }
+            bodyData = data
+        } else { throw VKCallURLCreatorError.invalidResponse }
+        let body = String(data: bodyData, encoding: .utf8)!
+        try check(body == "v=5.276&access_token=vk1.a%2Bb%2Fc%3D%3D%26%25%23", "Exact token preserved in form body")
+        try check(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded" && !request.httpShouldHandleCookies, "No cookie injection")
+
+        requests = []
+        MockVKProtocol.handler = { request in
+            requests.append(request)
+            if request.url?.host == "api.vk.ru" { throw URLError(.cannotConnectToHost) }
+            return (200, success)
+        }
+        _ = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+        try check(requests.map { $0.url!.host! } == ["api.vk.ru", "api.vk.com"], "Only transport errors retry another VK host")
+
+        for code in [5, 27, 28, 15, 6, 14] {
+            requests = []
+            MockVKProtocol.handler = { request in
+                requests.append(request)
+                return (200, try JSONSerialization.data(withJSONObject: ["error": ["error_code": code, "error_msg": "secret \(token)"]]))
+            }
+            do {
+                _ = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+                try check(false, "VK error must fail")
+            } catch let error as VKCallURLCreatorError {
+                try check(error.requiresAuthorization == [5, 27, 28].contains(code), "Distinguish expired auth from permission/rate/captcha errors")
+                try check(!error.localizedDescription.contains(token) && !error.localizedDescription.contains("secret"), "No secrets in VK diagnostics")
+                try check(requests.count == 1, "VK errors never retry call creation")
+            }
+        }
+        for status in [401, 403, 429, 500, 302] {
+            requests = []
+            MockVKProtocol.handler = { request in requests.append(request); return (status, success) }
+            do {
+                _ = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+                try check(false, "HTTP errors must fail")
+            } catch let error as VKCallURLCreatorError {
+                try check(error.requiresAuthorization == (status == 401) && requests.count == 1, "HTTP errors/redirects cannot become success or fallback")
+            }
+        }
+        for data in [Data("not JSON".utf8), Data("{}".utf8),
+                     try JSONSerialization.data(withJSONObject: ["response": ["join_link": "https://evil.example/call/join/abcdefghijklmnop"]]),
+                     Data(repeating: 32, count: 512 * 1024 + 1)] {
+            MockVKProtocol.handler = { _ in (200, data) }
+            do {
+                _ = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+                try check(false, "Malformed response must fail")
+            } catch VKCallURLCreatorError.invalidResponse { }
+        }
+        requests = []
+        MockVKProtocol.handler = { request in requests.append(request); throw URLError(.cannotConnectToHost) }
+        do {
+            _ = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+            try check(false, "Network failure must fail")
+        } catch VKCallURLCreatorError.network { try check(requests.count == 2, "Network fallback is bounded") }
+        requests = []
+        MockVKProtocol.handler = { request in requests.append(request); throw URLError(.cancelled) }
+        do {
+            _ = try await VKCallsStartAPI.createCall(accessToken: token, session: session)
+            try check(false, "Cancelled request must fail")
+        } catch is CancellationError { try check(requests.count == 1, "Cancel never retries") }
+
+        let callback = URL(string: "https://oauth.vk.ru/blank.html#access_token=vk1.a+b%2Fc%3D%3D%26%25%23&expires_in=0")!
+        try check(VKCallsStartAPI.accessToken(from: callback) == token, "OAuth token percent decoding preserves plus")
+        for url in ["http://oauth.vk.ru/blank.html#access_token=t", "https://evil.example/blank.html#access_token=t",
+                    "https://oauth.vk.ru/other#access_token=t", "https://user@oauth.vk.ru/blank.html#access_token=t",
+                    "https://oauth.vk.ru/blank.html#access_token=", "https://oauth.vk.ru/blank.html#access_token=a&access_token=b",
+                    "https://oauth.vk.ru/blank.html#access_token=a%0Ab", "https://oauth.vk.ru/blank.html#error=access_denied"] {
+            try check(VKCallsStartAPI.accessToken(from: URL(string: url)!) == nil, "Reject invalid OAuth callback")
+        }
+        try check(VKCallsStartAPI.accessToken(from: URL(string: "https://oauth.vk.com/blank.html#access_token=token")!) == "token", "VK .com callback")
+
+        var profile = VPNProfile(transportMode: .csqtt, vkLink: "https://vk.com/call/join/previousSavedCall", peerAddr: "server:9", csqttPassword: "p")
+        let original = profile
+        let anonymous = try await CSQTTConnectionPreparation.prepare(profile, loadToken: { _ in
+            try check(false, "Hash links must not require Keychain/VK login")
+            return nil
+        }, createCall: { _ in try check(false, "Hash link must not create account call"); return call })
+        try check(anonymous == original, "Hash link works without a saved VK session")
+        profile.csqttHasAccessToken = true
+        var tokenLoads = 0
+        var callRequests = 0
+        let prepared = try await CSQTTConnectionPreparation.prepare(profile, loadToken: { id in
+            tokenLoads += 1
+            try check(id == profile.id, "Load token by imported profile ID")
+            return token
+        }, createCall: { value in
+            callRequests += 1
+            try check(value == token, "Use exact link token")
+            return call
+        })
+        try check(tokenLoads == 1 && callRequests == 1 && prepared.vkLink == call, "Token validated before tunnel bootstrap")
+        try check(profile.vkLink == original.vkLink && prepared.id == profile.id && prepared.csqttPassword == "p", "Only ephemeral connection calls change")
+        for missing in [nil, "", "bad token"] as [String?] {
+            do {
+                _ = try await CSQTTConnectionPreparation.prepare(profile, loadToken: { _ in missing }, createCall: { _ in
+                    try check(false, "Missing token cannot use inherited calls/cached TURN"); return call
+                })
+                try check(false, "Missing token must require authorization")
+            } catch is CSQTTAuthorizationError { }
+        }
+        for failure in [VKCallURLCreatorError.vkError(5), .http(401), .network, .vkError(15), .invalidResponse] {
+            do {
+                _ = try await CSQTTConnectionPreparation.prepare(profile, loadToken: { _ in token }, createCall: { _ in throw failure })
+                try check(false, "Token error cannot fall back to inherited calls")
+            } catch is CSQTTAuthorizationError { try check(failure.requiresAuthorization, "Only auth errors request login") }
+              catch { try check(!failure.requiresAuthorization, "Transport/permission errors retain their cause") }
+        }
+        do {
+            _ = try await CSQTTConnectionPreparation.prepare(profile, loadToken: { _ in
+                throw NSError(domain: "Keychain failure", code: 1)
+            }, createCall: { _ in try check(false, "Keychain failure prevents API access"); return call })
+            try check(false, "Keychain failure must abort")
+        } catch { try check((error as NSError).domain == "Keychain failure", "Keychain failure is not expired auth") }
+        for link in ["https://evil.example/call/join/abcdefghijklmnop", "https://vk.ru/call/join/short", "https://vk.ru/call/join/abcdefghijklmnop/other"] {
+            try check(CSQTTConnectionPreparation.callID(from: link) == nil, "Strict VK join link")
+        }
+        try check(CSQTTConnectionPreparation.callID(from: call) == "abcdefghijklmnop", "Valid VK join link")
+        let withMetadata = try await CSQTTConnectionPreparation.prepare(profile, loadToken: { _ in token }, createCall: { _ in
+            call + "?access_token=secret#metadata"
+        })
+        try check(withMetadata.vkLink == call, "API query/fragment cannot leak into tunnel preferences")
+        let cancelled = Task { () throws -> VPNProfile in
+            try await CSQTTConnectionPreparation.prepare(profile, loadToken: { _ in token }, createCall: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return call // Simulate an API that returns after cancellation.
+            })
+        }
+        do { _ = try await cancelled.value; try check(false, "Late API answer cannot prepare cancelled connection") }
+        catch is CancellationError { }
+        var gate = ConnectionPreparationGate()
+        let old = gate.begin()
+        try check(gate.contains(old), "Current preparation admitted")
+        gate.cancel()
+        try check(!gate.contains(old), "Stop invalidates preparation")
+        let next = gate.begin()
+        try check(!gate.contains(old) && gate.contains(next), "Late old answer cannot start new attempt or replace its errors")
+        print("CSQTT VK authorization: \(checks) checks passed")
+    }
+}

@@ -2,96 +2,6 @@ import SwiftUI
 import WebKit
 import Security
 
-enum VKCallURLCreatorError: LocalizedError {
-    case invalidResponse
-    case vkError(Int, String)
-    case network(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidResponse:
-            return "VK returned an unexpected response."
-        case let .vkError(code, message):
-            return "VK error \(code): \(message)"
-        case let .network(message):
-            return "Network error: \(message)"
-        }
-    }
-}
-
-enum VKCallsStartAPI {
-    static let clientID = "6287487"
-    static let apiVersion = "5.276"
-    static let redirectHost = "oauth.vk.ru"
-    static let redirectPath = "/blank.html"
-
-    static var authorizeURL: URL? {
-        URL(string: "https://oauth.vk.ru/authorize?client_id=\(clientID)&scope=calls&response_type=token")
-    }
-
-    static func accessToken(from url: URL) -> String? {
-        guard url.host == redirectHost,
-              url.path == redirectPath,
-              let fragment = url.fragment else {
-            return nil
-        }
-        for part in fragment.split(separator: "&") {
-            let pair = part.split(separator: "=", maxSplits: 1)
-            if pair.count == 2, pair[0] == "access_token", !pair[1].isEmpty {
-                return String(pair[1])
-            }
-        }
-        return nil
-    }
-
-    static func createCall(accessToken: String) async throws -> String {
-        let hosts = ["api.vk.ru", "api.vk.com"]
-        var lastNetworkError = "Unknown network error."
-
-        for host in hosts {
-            var components = URLComponents()
-            components.scheme = "https"
-            components.host = host
-            components.path = "/method/calls.start"
-            components.queryItems = [
-                URLQueryItem(name: "v", value: apiVersion),
-                URLQueryItem(name: "access_token", value: accessToken)
-            ]
-            guard let url = components.url else {
-                throw VKCallURLCreatorError.invalidResponse
-            }
-
-            var request = URLRequest(url: url)
-            request.httpMethod = "GET"
-            request.timeoutInterval = 20
-
-            do {
-                let (data, _) = try await URLSession.shared.data(for: request)
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw VKCallURLCreatorError.invalidResponse
-                }
-                if let error = object["error"] as? [String: Any] {
-                    let code = error["error_code"] as? Int ?? -1
-                    let message = error["error_msg"] as? String ?? "unknown error"
-                    throw VKCallURLCreatorError.vkError(code, message)
-                }
-                guard let response = object["response"] as? [String: Any],
-                      let joinLink = response["join_link"] as? String,
-                      !joinLink.isEmpty else {
-                    throw VKCallURLCreatorError.invalidResponse
-                }
-                return joinLink
-            } catch let error as VKCallURLCreatorError {
-                throw error
-            } catch {
-                lastNetworkError = error.localizedDescription
-            }
-        }
-
-        throw VKCallURLCreatorError.network(lastNetworkError)
-    }
-}
-
 enum VKCookieStore {
     private static let service = "app.vbridge.vk-auth"
     private static let account = "vk-cookie"
@@ -105,13 +15,16 @@ enum VKCookieStore {
     @discardableResult
     static func save(cookieHeader: String, expiry: Date) -> Bool {
         let stored = Stored(cookieHeader: cookieHeader, expiry: expiry, savedAt: Date())
+        guard isValid(stored) else { return false }
         guard let data = try? JSONEncoder().encode(stored) else { return false }
 
-        SecItemDelete(baseQuery() as CFDictionary)
-        var add = baseQuery()
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        let attributes: [String: Any] = [kSecValueData as String: data,
+                                         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        var status = SecItemUpdate(baseQuery() as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(baseQuery().merging(attributes) { _, value in value } as CFDictionary, nil)
+        }
+        return status == errSecSuccess
     }
 
     static func load() -> Stored? {
@@ -132,7 +45,12 @@ enum VKCookieStore {
 
     static func isValid(now: Date = Date()) -> Bool {
         guard let stored = load() else { return false }
-        return stored.expiry > now
+        return isValid(stored, now: now)
+    }
+
+    static func isValid(_ stored: Stored, now: Date = Date()) -> Bool {
+        stored.expiry > now && !stored.cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !stored.cookieHeader.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
     private static func baseQuery() -> [String: Any] {
@@ -147,20 +65,34 @@ enum VKCookieStore {
 struct VKAuthorizationView: View {
     let onSuccess: () -> Void
     let onCancel: () -> Void
+    var dismissOnCompletion = true
 
     @Environment(\.dismiss) private var dismiss
+    @State private var saveFailed = false
 
     var body: some View {
         VKAuthWebView { result in
             switch result {
             case let .harvested(cookieHeader, expiry):
-                _ = VKCookieStore.save(cookieHeader: cookieHeader, expiry: expiry)
-                dismiss()
+                guard expiry > Date(), !cookieHeader.isEmpty,
+                      VKCookieStore.save(cookieHeader: cookieHeader, expiry: expiry) else {
+                    saveFailed = true
+                    return
+                }
+                if dismissOnCompletion { dismiss() }
                 onSuccess()
             case .cancelled:
-                dismiss()
+                if dismissOnCompletion { dismiss() }
                 onCancel()
             }
+        }
+        .alert("Unable to Save VK Session", isPresented: $saveFailed) {
+            Button("OK") {
+                if dismissOnCompletion { dismiss() }
+                onCancel()
+            }
+        } message: {
+            Text("The VK session could not be saved securely. Please try signing in again.")
         }
     }
 }
@@ -337,6 +269,8 @@ struct VKCallURLCreatorView: View {
     let onSuccess: (String) -> Void
     let onCancel: () -> Void
     let onNeedsLogin: () -> Void
+    var onAccessToken: ((String) -> Void)? = nil
+    var dismissOnCompletion = true
 
     @Environment(\.dismiss) private var dismiss
     @State private var done = false
@@ -345,7 +279,7 @@ struct VKCallURLCreatorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Create VK Call")
+                Text(onAccessToken == nil ? "Create VK Call" : "VK Authorization")
                     .font(.headline)
                 Spacer()
                 Button("Cancel") {
@@ -357,12 +291,19 @@ struct VKCallURLCreatorView: View {
 
             VKOAuthWKWebView(
                 onToken: { token in
-                    Task { await createCall(token: token) }
+                    if let onAccessToken {
+                        guard !done else { return }
+                        done = true
+                        if dismissOnCompletion { dismiss() }
+                        onAccessToken(token)
+                    } else {
+                        Task { await createCall(token: token) }
+                    }
                 },
                 onNeedsLogin: {
                     guard !done else { return }
                     done = true
-                    dismiss()
+                    if dismissOnCompletion { dismiss() }
                     onNeedsLogin()
                 },
                 onStatus: { statusText = $0 }
@@ -379,7 +320,7 @@ struct VKCallURLCreatorView: View {
     private func finishCancelled() {
         guard !done else { return }
         done = true
-        dismiss()
+        if dismissOnCompletion { dismiss() }
         onCancel()
     }
 
@@ -393,14 +334,14 @@ struct VKCallURLCreatorView: View {
             await MainActor.run {
                 guard !done else { return }
                 done = true
-                dismiss()
+                if dismissOnCompletion { dismiss() }
                 onSuccess(link)
             }
         } catch {
             await MainActor.run {
                 guard !done else { return }
                 done = true
-                dismiss()
+                if dismissOnCompletion { dismiss() }
                 onNeedsLogin()
             }
         }
@@ -450,6 +391,13 @@ private struct VKOAuthWKWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.cancel()
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "vkoauth")
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let onToken: (String) -> Void
         let onNeedsLogin: () -> Void
@@ -465,9 +413,11 @@ private struct VKOAuthWKWebView: UIViewRepresentable {
             self.onStatus = onStatus
         }
 
+        func cancel() { finished = true }
+
         func plantCookiesAndLoad() {
             guard let webView, let url = VKCallsStartAPI.authorizeURL else { return }
-            guard let stored = VKCookieStore.load(), stored.expiry > Date() else {
+            guard VKCookieStore.isValid(), let stored = VKCookieStore.load() else {
                 onNeedsLogin()
                 return
             }
@@ -480,7 +430,8 @@ private struct VKOAuthWKWebView: UIViewRepresentable {
                 store.setCookie(cookie) { group.leave() }
             }
             group.notify(queue: .main) { [weak self] in
-                self?.onStatus("Opening VK ID...")
+                guard let self, !self.finished else { return }
+                self.onStatus("Opening VK ID...")
                 webView.load(URLRequest(url: url))
             }
         }
@@ -495,6 +446,13 @@ private struct VKOAuthWKWebView: UIViewRepresentable {
                 finished = true
                 onStatus("Token acquired.")
                 onToken(token)
+                return
+            }
+            if let url = navigationAction.request.url, VKCallsStartAPI.isCallback(url) {
+                decisionHandler(.cancel)
+                guard !finished else { return }
+                finished = true
+                onNeedsLogin()
                 return
             }
             decisionHandler(.allow)

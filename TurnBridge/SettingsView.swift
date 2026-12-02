@@ -179,6 +179,12 @@ struct SettingsView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 
+                    if profile.csqttHasAccessToken {
+                        Text("VK access token saved. It is checked and used to create a call before connecting. If rejected, import a new link or sign in to VK.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
                     Text("CSQTT 2.5. Import an encrypted client link from the server panel. Links without call hashes use the calls already selected during import.")
                         .font(.caption)
                         .foregroundColor(.secondary)
