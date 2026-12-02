@@ -553,6 +553,8 @@ jobs:
           go-version: '1.26.x'
           cache-dependency-path: android/core/go.sum
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android toolchain
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018'
       - name: Restore persistent Android signing key
