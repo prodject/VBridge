@@ -260,11 +260,12 @@ jobs:
             Build number: `${{ steps.package.outputs.app_build }}`
             iOS target: iOS ${{ env.IPHONEOS_DEPLOYMENT_TARGET }}
             IPA: `${{ steps.package.outputs.ipa_filename }}`
-            macOS artifacts are attached when the parallel macOS build finishes.
+            macOS builds after the IPA is published and attaches its artifacts to this release.
           files: ${{ steps.package.outputs.ipa_path }}
 
+  # Publish IPA first. Do not occupy a macOS runner waiting for a queued iOS job.
   build-macos:
-    needs: [prepare-version, test-simple-backups]
+    needs: [prepare-version, test-simple-backups, build-ios]
     runs-on: macos-26
     timeout-minutes: 90
     env:
@@ -506,20 +507,16 @@ jobs:
           if-no-files-found: error
 
       - name: Attach macOS artifacts to IPA release
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="vbridge-${APP_VERSION}-${GITHUB_SHA}"
-          for attempt in {1..60}; do
-            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" \
-                "${{ steps.package_macos.outputs.dmg_path }}" \
-                --repo "$GITHUB_REPOSITORY" \
-                --clobber
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "IPA release $TAG was not created within 10 minutes" >&2
-          exit 1
+          # build-ios already published this release. Fail with the actual
+          # API error rather than holding a runner in a release polling loop.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" \
+            "${{ steps.package_macos.outputs.dmg_path }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

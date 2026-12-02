@@ -30,7 +30,9 @@ class MacOSNetworkSafetyTests(unittest.TestCase):
 
     def test_release_keeps_only_fast_network_checks(self):
         source = (ROOT / ".github/workflows/ios-unsigned-ipa-release.yml").read_text()
-        self.assertEqual(source.count("needs: [prepare-version, test-simple-backups]"), 2)
+        self.assertEqual(source.count("needs: [prepare-version, test-simple-backups]"), 1)
+        self.assertIn("needs: [prepare-version, test-simple-backups, build-ios]", source)
+        self.assertNotIn("for attempt in {1..60}", source)
         self.assertNotIn("test-csqtt-network", source)
         self.assertIn("test -race ./pkg/netguard", source)
         self.assertIn('test_macos_network_safety.py', source)

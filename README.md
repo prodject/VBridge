@@ -319,6 +319,9 @@ boundary checks. It does not allocate an extra macOS runner. Extended protocol,
 import, VK authorization and deployment tests live in the separate **Extended
 CSQTT Checks** workflow (`csqtt-extended-checks.yml`), started manually through
 **Run workflow**. Extended checks do not block release builds.
+The release workflow builds and publishes the IPA first; macOS starts only
+after that job succeeds, then attaches its DMG to the existing release without
+polling for the IPA or occupying a runner while the iOS job is queued.
 The final real-server, sleep/handover and concurrent-VPN checks still require
 a device/VPS; automated mocks do not establish live-network stability.
 Implementation/source comparison: `pkg/netguard/UPSTREAM.md` under
