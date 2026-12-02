@@ -95,26 +95,11 @@ struct CSQTTConfigImport {
     let peerPort: Int
     let password: String
     let hashes: [String]
+    let accessToken: String?
     let profileName: String?
-    let webPort: Int?
-    let clientTag: String?
-    let deviceID: String?
-    let localPort: Int
-    let extraThreads: Int?
-    let useMasking: Bool?
 
     var peerAddr: String {
-        if host.contains(":") && !host.hasPrefix("[") {
-            return "[\(host)]:\(peerPort)"
-        }
-        return "\(host):\(peerPort)"
-    }
-
-    var vkLink: String {
-        guard let firstHash = hashes.first, !firstHash.isEmpty else {
-            return ""
-        }
-        return "https://vk.com/call/join/\(firstHash)"
+        host.contains(":") ? "[\(host)]:\(peerPort)" : "\(host):\(peerPort)"
     }
 }
 
@@ -337,7 +322,12 @@ struct ConfigParser {
         
         do {
             let config = try JSONDecoder().decode(TurnConfigImport.self, from: jsonData)
+            guard config.mode?.lowercased() != "csqtt" else {
+                throw ConfigParseError.invalidCSQTTLink("Unsupported configuration. Import a CSQTT 2.5 link.")
+            }
             return config
+        } catch let error as ConfigParseError {
+            throw error
         } catch {
             throw ConfigParseError.invalidJSON(error.localizedDescription)
         }
@@ -423,23 +413,10 @@ struct ConfigParser {
     }
 
     static func parseCSQTT(from string: String) throws -> CSQTTConfigImport {
-        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw ConfigParseError.emptyString
+        guard let fields = CSQTT25Link.decode(string) else {
+            throw ConfigParseError.invalidCSQTTLink("Unsupported or damaged configuration.")
         }
-        guard trimmed.lowercased().hasPrefix(csqttScheme) else {
-            throw ConfigParseError.invalidScheme
-        }
-
-        guard let components = URLComponents(string: trimmed) else {
-            throw ConfigParseError.invalidCSQTTLink("Invalid csqtt:// URL.")
-        }
-
-        let host = components.host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if host.lowercased() == "connect" {
-            return try parseModernCSQTT(components)
-        }
-        return try parseLegacyCSQTT(components)
+        return fields
     }
 
     private static func parseLegacyWDTT(_ value: String) throws -> WDTTConfigImport {
@@ -497,111 +474,6 @@ struct ConfigParser {
         )
     }
 
-    private static func parseLegacyCSQTT(_ components: URLComponents) throws -> CSQTTConfigImport {
-        let host = components.host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let password = components.user?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let peerPort = components.port ?? -1
-
-        guard !host.isEmpty else {
-            throw ConfigParseError.invalidCSQTTLink("Host is empty.")
-        }
-        guard (1...65535).contains(peerPort) else {
-            throw ConfigParseError.invalidCSQTTLink("Invalid peer port: \(peerPort).")
-        }
-        guard !password.isEmpty else {
-            throw ConfigParseError.invalidCSQTTLink("Password is empty.")
-        }
-
-        throw ConfigParseError.invalidCSQTTLink(
-            "Legacy CSQTT links do not include the VK hashes required by VBridge. Export a v2 link with hashes from the CSQTT web panel."
-        )
-    }
-
-    private static func parseModernCSQTT(_ components: URLComponents) throws -> CSQTTConfigImport {
-        let queryItems = components.queryItems ?? []
-        let queryMap = Dictionary(uniqueKeysWithValues: queryItems.map { ($0.name.lowercased(), $0.value ?? "") })
-
-        guard queryMap["v"]?.trimmingCharacters(in: .whitespacesAndNewlines) == "2" else {
-            throw ConfigParseError.invalidCSQTTLink("Unsupported csqtt://connect version.")
-        }
-
-        let host = queryMap["host"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let password = queryMap["password"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        guard !host.isEmpty else {
-            throw ConfigParseError.invalidCSQTTLink("Host is empty.")
-        }
-        guard !password.isEmpty else {
-            throw ConfigParseError.invalidCSQTTLink("Password is empty.")
-        }
-        guard !host.contains(where: \.isWhitespace), !password.contains(where: \.isWhitespace) else {
-            throw ConfigParseError.invalidCSQTTLink("Host and password must not contain whitespace.")
-        }
-        guard let peerPortString = queryMap["peer"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let peerPort = Int(peerPortString),
-              (1...65535).contains(peerPort) else {
-            throw ConfigParseError.invalidCSQTTLink("Invalid peer port.")
-        }
-
-        let webPort: Int?
-        if let rawWebPort = queryMap["web"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawWebPort.isEmpty {
-            guard let parsed = Int(rawWebPort), (1...65535).contains(parsed) else {
-                throw ConfigParseError.invalidCSQTTLink("Invalid web port.")
-            }
-            webPort = parsed
-        } else {
-            webPort = nil
-        }
-
-        let localPort: Int
-        if let rawLocalPort = queryMap["local"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawLocalPort.isEmpty {
-            guard let parsed = Int(rawLocalPort), (1...65535).contains(parsed) else {
-                throw ConfigParseError.invalidCSQTTLink("Invalid local port.")
-            }
-            localPort = parsed
-        } else {
-            localPort = 9000
-        }
-
-        let extraThreads: Int?
-        if let rawExtraThreads = queryMap["extra_threads"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawExtraThreads.isEmpty {
-            guard let parsed = Int(rawExtraThreads), parsed >= 0, parsed <= 64 else {
-                throw ConfigParseError.invalidCSQTTLink("Invalid extra_threads value.")
-            }
-            extraThreads = parsed
-        } else {
-            extraThreads = nil
-        }
-
-        let useMasking: Bool?
-        if let rawMask = queryMap["mask"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawMask.isEmpty {
-            switch rawMask {
-            case "1", "true", "yes", "on":
-                useMasking = true
-            case "0", "false", "no", "off":
-                useMasking = false
-            default:
-                throw ConfigParseError.invalidCSQTTLink("Invalid mask value.")
-            }
-        } else {
-            useMasking = nil
-        }
-
-        return CSQTTConfigImport(
-            host: host,
-            peerPort: peerPort,
-            password: password,
-            hashes: try parseCSQTTHashes(queryMap["hashes"]),
-            profileName: queryMap["name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-            webPort: webPort,
-            clientTag: queryMap["tag"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-            deviceID: queryMap["device_id"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-            localPort: localPort,
-            extraThreads: extraThreads,
-            useMasking: useMasking
-        )
-    }
-
     private static func makeWDTTConfig(
         host: String,
         serverPort: String,
@@ -643,31 +515,6 @@ struct ConfigParser {
             profileName: profileName?.isEmpty == false ? profileName : nil,
             maxWorkers: maxWorkers
         )
-    }
-
-    private static func parseCSQTTHashes(_ rawValue: String?) throws -> [String] {
-        guard let rawValue else {
-            throw ConfigParseError.invalidCSQTTLink(
-                "CSQTT links must include VK hashes. Export the client link with hashes from the CSQTT web panel."
-            )
-        }
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw ConfigParseError.invalidCSQTTLink("hashes is present but empty.")
-        }
-
-        let hashes = trimmed
-            .split(separator: "+", omittingEmptySubsequences: false)
-            .map { stripVKJoinPrefix(String($0)).trimmingCharacters(in: .whitespacesAndNewlines) }
-
-        guard (1...6).contains(hashes.count),
-              !hashes.contains(where: { $0.isEmpty || $0.contains(where: \.isWhitespace) || $0.count < 16 }) else {
-            throw ConfigParseError.invalidCSQTTLink("Invalid hashes list.")
-        }
-        guard Set(hashes).count == hashes.count else {
-            throw ConfigParseError.invalidCSQTTLink("Duplicate hashes are not allowed.")
-        }
-        return hashes
     }
 
     private static func stripVKJoinPrefix(_ input: String) -> String {

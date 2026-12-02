@@ -100,6 +100,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
     var dnsMode: VPNDNSMode
     var dnsPrimary: String
     var dnsSecondary: String
+    var csqttHasAccessToken: Bool
     var csqttPassword: String
     var csqttWebPort: Int?
     var csqttClientTag: String
@@ -131,6 +132,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         case dnsMode
         case dnsPrimary
         case dnsSecondary
+        case csqttHasAccessToken
         case csqttPassword
         case csqttWebPort
         case csqttClientTag
@@ -193,6 +195,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         self.dnsMode = dnsMode
         self.dnsPrimary = dnsPrimary
         self.dnsSecondary = dnsSecondary
+        self.csqttHasAccessToken = false
         self.csqttPassword = csqttPassword
         self.csqttWebPort = csqttWebPort
         self.csqttClientTag = csqttClientTag
@@ -226,6 +229,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         dnsMode = try container.decodeIfPresent(VPNDNSMode.self, forKey: .dnsMode) ?? .server
         dnsPrimary = try container.decodeIfPresent(String.self, forKey: .dnsPrimary) ?? ""
         dnsSecondary = try container.decodeIfPresent(String.self, forKey: .dnsSecondary) ?? ""
+        csqttHasAccessToken = try container.decodeIfPresent(Bool.self, forKey: .csqttHasAccessToken) ?? false
         csqttPassword = try container.decodeIfPresent(String.self, forKey: .csqttPassword) ?? ""
         csqttWebPort = try container.decodeIfPresent(Int.self, forKey: .csqttWebPort)
         csqttClientTag = try container.decodeIfPresent(String.self, forKey: .csqttClientTag) ?? ""

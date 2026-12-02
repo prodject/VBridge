@@ -422,6 +422,7 @@ struct ContentView: View {
     @StateObject private var store = ProfileStore()
 
     @State private var showImportModal = false
+    @State private var showConnectionQRScanner = false
     @State private var showFileImporter = false
     @State private var showingAlert = false
     @State private var alertTitle = ""
@@ -544,6 +545,28 @@ struct ContentView: View {
                         completePreBootstrapCaptcha(.dismissed)
                     }
                 )
+            }
+            .sheet(isPresented: $showConnectionQRScanner) {
+                NavigationStack {
+                    WireGuardQRScannerView(onCode: { code in
+                        showConnectionQRScanner = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            importConfigurationText(code)
+                        }
+                    }, onError: { message in
+                        showConnectionQRScanner = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            showAlert(title: "Import Error", message: message)
+                        }
+                    })
+                    .ignoresSafeArea()
+                    .navigationTitle("Scan Configuration")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showConnectionQRScanner = false }
+                        }
+                    }
+                }
             }
             .sheet(isPresented: $showFileImporter) {
                 DocumentPicker(
@@ -962,6 +985,19 @@ struct ContentView: View {
                     .background(Color(red: 0.53, green: 0.37, blue: 0.98))
                     .foregroundColor(.white)
                     .cornerRadius(12)
+                }
+
+                Button {
+                    withAnimation { showImportModal = false }
+                    showConnectionQRScanner = true
+                } label: {
+                    Label("Scan QR", systemImage: "qrcode.viewfinder")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color.blue)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
                 }
 
                 Button(action: importFromFilePicker) {
@@ -2007,7 +2043,7 @@ struct ContentView: View {
         do {
             let importedProfile: VPNProfile
             if lowered.hasPrefix(ConfigParser.csqttScheme) {
-                importedProfile = profile(fromCSQTT: try ConfigParser.parseCSQTT(from: raw), fallbackName: "CSQTT")
+                importedProfile = try profile(fromCSQTT: try ConfigParser.parseCSQTT(from: raw), fallbackName: "CSQTT")
             } else {
                 importedProfile = profile(fromWDTT: try ConfigParser.parseWDTT(from: raw), fallbackName: "WDTT")
             }
@@ -3002,12 +3038,16 @@ struct ContentView: View {
             return
         }
 
-        SharedLogger.debug("Parsing clipboard config (\(clipboardString.count) chars)")
+        importConfigurationText(clipboardString)
+    }
+
+    private func importConfigurationText(_ text: String) {
+        SharedLogger.debug("Parsing imported config (\(text.count) chars)")
         do {
-            let trimmed = clipboardString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.lowercased().hasPrefix(ConfigParser.deploySettingsScheme) {
                 applyDeploySettings(try ConfigParser.parseDeploySettings(from: trimmed))
-                SharedLogger.info("Server deploy settings imported from clipboard")
+                SharedLogger.info("Server deploy settings imported")
                 withAnimation { showImportModal = false }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     showAlert(title: "Server Imported", message: "Deploy server settings were saved.")
@@ -3016,21 +3056,21 @@ struct ContentView: View {
             }
             let importedProfile: VPNProfile
             if trimmed.lowercased().hasPrefix(ConfigParser.csqttScheme) {
-                importedProfile = profile(fromCSQTT: try ConfigParser.parseCSQTT(from: clipboardString), fallbackName: "CSQTT")
+                importedProfile = try profile(fromCSQTT: try ConfigParser.parseCSQTT(from: text), fallbackName: "CSQTT")
             } else if trimmed.lowercased().hasPrefix(ConfigParser.wdttScheme) {
-                importedProfile = profile(fromWDTT: try ConfigParser.parseWDTT(from: clipboardString), fallbackName: "WDTT")
+                importedProfile = profile(fromWDTT: try ConfigParser.parseWDTT(from: text), fallbackName: "WDTT")
             } else {
-                importedProfile = profile(fromTurnConfig: try ConfigParser.parse(from: clipboardString), fallbackName: "Profile")
+                importedProfile = profile(fromTurnConfig: try ConfigParser.parse(from: text), fallbackName: "Profile")
             }
             store.addProfile(importedProfile)
-            SharedLogger.info("Profile \"\(store.selectedProfile?.name ?? "")\" imported from clipboard")
+            SharedLogger.info("Profile \"\(store.selectedProfile?.name ?? "")\" imported from configuration")
 
             withAnimation { showImportModal = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 showAlert(title: "Success", message: "Profile \"\(store.selectedProfile?.name ?? "")\" imported.")
             }
         } catch {
-            SharedLogger.error("Clipboard import failed: \(error.localizedDescription)")
+            SharedLogger.error("Configuration import failed: \(error.localizedDescription)")
             withAnimation { showImportModal = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 showAlert(title: "Error", message: error.localizedDescription)
@@ -3087,7 +3127,7 @@ struct ContentView: View {
 
             let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.lowercased().hasPrefix(ConfigParser.csqttScheme) {
-                let profile = profile(fromCSQTT: try ConfigParser.parseCSQTT(from: trimmed), fallbackName: uniqueProfileName(from: url.deletingPathExtension().lastPathComponent))
+                let profile = try profile(fromCSQTT: try ConfigParser.parseCSQTT(from: trimmed), fallbackName: uniqueProfileName(from: url.deletingPathExtension().lastPathComponent))
                 store.addProfile(profile)
                 SharedLogger.info("CSQTT profile \"\(store.selectedProfile?.name ?? "")\" imported from file")
                 showAlert(title: "Success", message: "CSQTT profile \"\(store.selectedProfile?.name ?? "")\" imported.")
@@ -3194,29 +3234,10 @@ struct ContentView: View {
         )
     }
 
-    private func profile(fromCSQTT config: CSQTTConfigImport, fallbackName: String) -> VPNProfile {
-        let combinedHashes = config.hashes.isEmpty
-            ? config.vkLink
-            : config.hashes.map { "https://vk.com/call/join/\($0)" }.joined(separator: ", ")
-        return VPNProfile(
-            name: config.profileName?.isEmpty == false ? config.profileName! : fallbackName,
-            transportMode: .csqtt,
-            vkLink: combinedHashes,
-            peerAddr: config.peerAddr,
-            listenAddr: "127.0.0.1:\(config.localPort > 0 ? config.localPort : 9000)",
-            nValue: 18,
-            credsGroupSize: 12,
-            wgQuickConfig: "",
-            turnHost: "",
-            turnPort: "",
-            useUdp: false,
-            csqttPassword: config.password,
-            csqttWebPort: config.webPort,
-            csqttClientTag: config.clientTag ?? "",
-            csqttDeviceID: config.deviceID ?? "",
-            csqttExtraThreads: max(config.extraThreads ?? 0, 0),
-            csqttUseMasking: config.useMasking ?? true
-        )
+    private func profile(fromCSQTT config: CSQTTConfigImport, fallbackName: String) throws -> VPNProfile {
+        try CSQTTProfileImport.makeProfile(config, fallbackName: fallbackName,
+                                          existingCalls: store.selectedProfile?.vkLink ?? "",
+                                          saveToken: { try CSQTTTokenStore.save($0, for: $1) })
     }
 
     private func addManualProfile() {

@@ -1,0 +1,145 @@
+[
+  {
+    "name": "hashes",
+    "link": "csqtt://eS5826V29TEYhKAnRJLwHm-mYamk62SDG46tf-W17MVIPKE8rHBeQrThnoqUmmb3vCInF3K4Q5gi0Zu1nZESZH-u48BsYWpiV4DKEI71dJtoJoIiiKKu82VNqKBeXnFClSChEQ1Y6wItuEmSOwiQll_7Dq-xhWRxQmn9Qa1C-9YgOkt1v54GoROxaeaiKlhlgK0W9tHe_P8f2kkF8EOfmuQwmX9NbsHCJoTx7B9D51_fr2_A4raMsao4l-o",
+    "valid": true,
+    "host": "vpn.example.com",
+    "port": 56000,
+    "password": "p \u0026+%=#/? Пароль",
+    "hashes": [
+      "abcdefghijklmnop",
+      "ZYXWVUTSRQPONMLK_-"
+    ]
+  },
+  {
+    "name": "token",
+    "link": "csqtt://KLqSSlwb63gu7NOPclSHxw_4vrl9oWwk6ZGA36aLU9fxeqUM8v9OxWy5Z1jFwNZBE5oBNuDN0wH4L09ob-Guu2FN4WZ6dsmidqc04YwkjYMPKcprb_UlJIEd-niG04EK01vkwx5KnzT-_DiOwo0CJw",
+    "valid": true,
+    "host": "192.0.2.1",
+    "port": 1,
+    "password": "secret",
+    "token": "vk1.a+b/c==\u0026%#"
+  },
+  {
+    "name": "ipv6",
+    "link": "csqtt://Ax4wmTfgq9S7gcb0WCxWd4GnmoEXpSs5OyAsccBnHN8e2oxlwtyIhBRMJ_VXbQ9r7HA1K9Q0QQE7HDnntBvoXXLJczhUMILvTdX7viwZd_3ttme2NUpkMC8",
+    "valid": true,
+    "host": "2001:db8::1",
+    "port": 65535,
+    "password": "secret"
+  },
+  {
+    "name": "padded_hash",
+    "link": "csqtt://um0__SKN7BIa8QxMdGuFxULAim6ggvO9mzdBftzrS5nsNrop0y9isByaS_lND0_W52-7oRLymTWdG2I5PQq2rCB9ayTuwaYwlpLynTRIgQo32sLq5Hgjq28GhKFKLj-muqRwOL43qpLL4k1eQJSMFeUYEMXw",
+    "valid": true,
+    "host": "vpn.example.com",
+    "port": 56000,
+    "password": "secret",
+    "hashes": [
+      "abcdefghijklmnop=="
+    ]
+  },
+  {
+    "name": "no_calls",
+    "link": "csqtt://6pj3cYf6fbIbYuscSQJYwuVjxIatPDTIT1KK4NKxYcM9lAi9enlXYk2BEdZHpJcvDcectAaqnN9uG_4S4GtuKY7u7oAOl-5RYBVc1bsjRUAY",
+    "valid": true,
+    "host": "localhost",
+    "port": 56000,
+    "password": "secret"
+  },
+  {
+    "name": "wrong_version",
+    "link": "csqtt://bQJFiGc84J8Ub0hxeXSbWN-UirERk7a7TNZ7Nox3MoFfPQ-ECPFvJPpBy4lzCXc2au4jlsfsM4hQjZm87PA5BxEC_i69",
+    "valid": false
+  },
+  {
+    "name": "duplicate_host",
+    "link": "csqtt://GEfNCK6-yinRIsUNKYBcAKdTYiGSWGSyjPl8ZSclOTJws2w2B9dTP5Q1T6hnAIBNLvjO0NG77sqyRBMcccnRqLQ-9xDAUCdhmS8jYmaO-EY",
+    "valid": false
+  },
+  {
+    "name": "missing_password",
+    "link": "csqtt://LhtDR_psEgfgMd6m9-1Ggk4YRb-I3yGmiQjuAVjtANximeOS_gtUF-0o3AwnhxsaqUIxIxbhUClxhQ",
+    "valid": false
+  },
+  {
+    "name": "empty_password",
+    "link": "csqtt://MKdxW9kSfW1FcmLVoiIzepAPn_mTRIX1aKatEOdfEvNy9kFcI_DKXekzsEXGIMlMVarXvMuK3aGucghqivrHPMToE6oTQTo",
+    "valid": false
+  },
+  {
+    "name": "pipe_password",
+    "link": "csqtt://zBmihO4QK9XLfx2Fhu3pq0pSR49ZOMkXtbFEKzIORb-Cr24Dyn1lE-iF3evU8SNce7MrBgpSrbeOScYSDre6gyxrgGKbY5Hj4Q",
+    "valid": false
+  },
+  {
+    "name": "control_password",
+    "link": "csqtt://Z3N_jJfLWbzYQ6FvETx1lIpTmtOu_XwYrweziRGcscxIg7X0pmut31qiuzOpBmIaKyOS02sm8Cw3d8v4G4bZHOFXaEmSLq6mVg",
+    "valid": false
+  },
+  {
+    "name": "bad_host",
+    "link": "csqtt://S20IB98G-5drlbBxWIgBOgiRLHDt4biUPH9yW-bo4KH1Zo2g79-49DN7H-9m2ImK1YWS_9aP-8ltbVZABbCwIlEFtdPxuNtFdPA",
+    "valid": false
+  },
+  {
+    "name": "bad_ipv6",
+    "link": "csqtt://fps9Lxq5tKbkzedipdGIOXW4eJg0KP2HQLrlGyP9MaF_-JxzF8RIB_RvhftUXZq1y_R_FHnajunNjKaSq7mHWf00yzKYqzHl",
+    "valid": false
+  },
+  {
+    "name": "zero_port",
+    "link": "csqtt://S5n4AkJJD-Jbb26OinTVffzb790G6oeXn1-mw1qSWBX3kAqBpk7sHE6Rmja8Xv3gHBlwcJpfxeScwgA0gDOk0SESUSMp",
+    "valid": false
+  },
+  {
+    "name": "large_port",
+    "link": "csqtt://PRbI3SgQes_oSFc6kRV7iV6hEDYBJH9f_m1pM1ed7ZLhBpg4CkWbwZolvLu9bNU3IJJiqurnTuy7ZxxIl32LToQmk8CvOHEYog",
+    "valid": false
+  },
+  {
+    "name": "bad_percent",
+    "link": "csqtt://vw-7qMOfQqcXW45NrNyvupFOYKpv0RaeD-xDKTkMFG4UhWHgGoWMu3iOb4e7W4t9ESDIqBupL7iRrk1IVqBC7dd5MGCWibo",
+    "valid": false
+  },
+  {
+    "name": "wrong_payload",
+    "link": "csqtt://liklSw5Yw5igWg8dHy41ieWyEAM7sV4Kc2069OVZBRQPgLy5Jc5n_StNBc7CuG2AGLH35md_6qWzK2PTFZIhISth6g",
+    "valid": false
+  },
+  {
+    "name": "short_hash",
+    "link": "csqtt://f2iQdgLDnZIBks3S3WZES6stbkOMAhni26kYdAdu95yKcrZz3Wm3KzMlwjGFsz9U-6IKQjmPx3TmPIxxyNlAsDUaBA2lOw4bBrLkhYy8otgmOw",
+    "valid": false
+  },
+  {
+    "name": "empty_hash",
+    "link": "csqtt://eZbU1RRHRQDSyRdCaxnATgXAbavRsEJvezBt6KhL6IZhS6aNz1SbVww6RK-GCEPoZRc-WqC9-PSVLZffTgi_j4o_In6q-MtXeG05fWyIQRUy_uD31mnL6fvoOel1BQ",
+    "valid": false
+  },
+  {
+    "name": "duplicate_hash",
+    "link": "csqtt://nFnUUqeV3cgFtrmFLhE8IXWISN2z7JvrP84DCOJMxpH6k8c6A20gkiNHjzTpKxVSWbzFeGLT7ZAhsIJ-vyerMqbcUv_HVFcuP83Qb7aVGdq156pv0x02FdhIC6t9-702N9WknYRlc3fuHq0kOIc",
+    "valid": false
+  },
+  {
+    "name": "both_credentials",
+    "link": "csqtt://9qW3Apj-ZQ4PdSmbxl9w641XvVxTPVLbp4Ci18DhFwjC0AEzG8Vl_uYE8gqSGlbBcJWCR0yxu-i2PkhA02J6gkPn9UNNcRLDkkmzHDRsxurNDkUHVYooJV1xil9_2hT2TDGQ7qpc1_EL",
+    "valid": false
+  },
+  {
+    "name": "token_whitespace",
+    "link": "csqtt://kUesoCzyumRrnpQ-w3JVyon6CAaIF_UZzbs2M9rBY4VWH8XKShdjtdtUZTmekmeEUbEV61bvW19HBh7JpEiEvAggKu_E7VnQY8rgf_EG159n_XxF",
+    "valid": false
+  },
+  {
+    "name": "plaintext",
+    "link": "csqtt://connect?v=2\u0026host=server\u0026peer=9\u0026password=p\u0026hashes=abcdefghijklmnop",
+    "valid": false
+  },
+  {
+    "name": "old_uri",
+    "link": "csqtt://password@server:9",
+    "valid": false
+  }
+]

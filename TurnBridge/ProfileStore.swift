@@ -45,6 +45,7 @@ class ProfileStore: ObservableObject {
     }
 
     func deleteProfile(_ id: UUID) {
+        CSQTTTokenStore.delete(for: id)
         profiles.removeAll { $0.id == id }
         if selectedProfileID == id {
             selectedProfileID = profiles.first?.id

@@ -13,6 +13,10 @@ struct WireGuardQRScannerView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: ScannerViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ uiViewController: ScannerViewController, coordinator: ()) {
+        uiViewController.stopScanning()
+    }
 }
 
 final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
@@ -55,7 +59,15 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
         }
     }
 
+    func stopScanning() {
+        didEmit = true
+        session.stopRunning()
+        onCode = nil
+        onError = nil
+    }
+
     private func setupSession() {
+        guard !didEmit else { return }
         guard let device = AVCaptureDevice.default(for: .video) else {
             onError?("Camera device not found")
             return

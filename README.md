@@ -151,6 +151,18 @@ enable/disable, deleting clients, disconnecting sessions, resetting traffic,
 and extending validity. Owner access supports its permitted actions only.
 Share and QR export encrypted CSQTT 2.5 links using the public server host.
 
+Import encrypted `csqtt://` links through **Paste from Clipboard**, **Scan QR**,
+**Import from File** (`.txt` / `.vbridge`), or by opening the link in VBridge.
+The optional `#name` sets the profile name. Embedded call hashes replace the
+selected calls; links without hashes copy the selected profile's calls.
+A link's VK access token is retained in the app Keychain, never profile JSON.
+Sharing a CSQTT profile generates the native encrypted 2.5 format and retains
+its hashes or token. Plain CSQTT links and old VBridge CSQTT wrappers are
+unsupported. Import saves a profile; it does not start a connection.
+
+Run `sh script/test_csqtt_link_import.sh` on macOS to validate the importer
+against Go-generated vectors. Set `GO_BIN` to also regenerate and compare them.
+
 Saving a finite validity period in Edit sets it from the current time, as the
 server API specifies; **Extend** adds days to the existing expiry (or from now
 for expired access). Creating a client removes expired entries on the server.

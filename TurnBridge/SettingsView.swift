@@ -174,27 +174,12 @@ struct SettingsView: View {
             }
 
             if profile.transportMode == .csqtt {
-                Section(header: Text("CSQTT")) {
+                Section(header: Text("CSQTT 2.5")) {
                     SecureField("CSQTT Password", text: binding(\.csqttPassword))
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 
-                    TextField("Web Port", value: binding(\.csqttWebPort), format: .number)
-                        .keyboardType(.numberPad)
-
-                    TextField("Client Tag", text: binding(\.csqttClientTag))
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-
-                    TextField("Device ID Override", text: binding(\.csqttDeviceID))
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-
-                    Stepper("Extra Threads: \(profile.csqttExtraThreads)", value: binding(\.csqttExtraThreads), in: 0...32)
-
-                    Toggle("Use RTP Masking", isOn: binding(\.csqttUseMasking))
-
-                    Text("Password is required. Web Port, Client Tag, Device ID, masking and extra threads can be imported from a CSQTT link or copied from the server web panel.")
+                    Text("CSQTT 2.5. Import an encrypted client link from the server panel. Links without call hashes use the calls already selected during import.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -453,6 +438,18 @@ struct SettingsView: View {
     }
 
     private func generateQuickImportLink() {
+        if profile.transportMode == .csqtt {
+            do {
+                let token = try CSQTTTokenStore.load(for: profile.id)
+                UIPasteboard.general.string = try CSQTTProfileImport.export(profile, token: token)
+                showLinkGeneratedAlert = true
+            } catch {
+                exportErrorMessage = error.localizedDescription
+                showExportError = true
+            }
+            return
+        }
+
         var payload: [String: Any] = [
             "name": profile.name,
             "mode": profile.transportMode.rawValue,

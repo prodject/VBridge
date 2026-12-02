@@ -648,7 +648,7 @@
 					},
 				);
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan WireGuard QR configuration.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan VPN configuration QR codes.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -658,6 +658,7 @@
 						CFBundleURLSchemes = (
 							vbridge,
 							wdtt,
+							csqtt,
 						);
 					},
 				);
@@ -713,7 +714,7 @@
 					},
 				);
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan WireGuard QR configuration.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan VPN configuration QR codes.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -723,6 +724,7 @@
 						CFBundleURLSchemes = (
 							vbridge,
 							wdtt,
+							csqtt,
 						);
 					},
 				);
@@ -767,7 +769,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = VBridge;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan WireGuard QR configuration.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan VPN configuration QR codes.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -777,6 +779,7 @@
 						CFBundleURLSchemes = (
 							vbridge,
 							wdtt,
+							csqtt,
 						);
 					},
 				);
@@ -815,7 +818,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = VBridge;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan WireGuard QR configuration.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan VPN configuration QR codes.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Location is required by the speed test SDK to measure the connection and report ISP information.";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -825,6 +828,7 @@
 						CFBundleURLSchemes = (
 							vbridge,
 							wdtt,
+							csqtt,
 						);
 					},
 				);
