@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.VBridge.Splash" parent="Theme.VBridge.Base">
+        <item name="android:windowSplashScreenBackground">@color/startup_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/startup_background</item>
+    </style>
+    <style name="Theme.VBridge" parent="Theme.VBridge.Splash" />
+</resources>

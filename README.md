@@ -31,6 +31,13 @@ The project is based on the repositories listed in the **Acknowledgments** secti
 * **Resilient VK Bootstrap Path:** WDTT startup prefers the VK Calls path, supports pre-bootstrap TURN probing, preserves a stable device identity, and falls back into captcha-aware recovery only when required.
 * **Shareable Admin-State Transfer:** Deploy settings and local server state can be exported from the app for migration or recovery workflows.
 
+## Android Connector
+
+The standalone client in [`android/`](android/README.md) provides a Material 3
+interface for importing and connecting CSQTT clients. It shares the Go
+protocol engine with the Apple app. GitHub Actions also builds an installable
+signed Android APK and attaches it to the common pre-release. The signing identity is preserved across builds, so updates retain existing app data.
+
 ## ✨ Features
 
 * **Custom Routing:** Route your traffic through specific TURN protocols and WG endpoints.

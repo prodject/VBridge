@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+local.properties
+**/build/
+app/libs/*.aar
+app/libs/*-sources.jar
+*.jks
+*.keystore
+
+*.p12
+*.jks

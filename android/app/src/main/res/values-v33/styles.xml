@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.VBridge" parent="Theme.VBridge.Splash">
+        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+    </style>
+</resources>

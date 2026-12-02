@@ -1,0 +1,15 @@
+VBridge Connector
+Copyright (C) 2026 prodject
+Licensed under GPL-3.0; see ../LICENSE.
+
+The Go CSQTT protocol engine is shared with the Apple application.
+Its upstream attribution and license are retained at:
+../wireguard-apple/Sources/WireGuardKitGo/pkg/csqtt25/UPSTREAM.md
+../wireguard-apple/Sources/WireGuardKitGo/pkg/csqtt25/LICENSE
+
+Android interface and platform bridge are part of VBridge. No Rust or Android
+sources from amurcanov/csqtt are incorporated in this connector.
+
+The build also uses AndroidX/Material components, ZXing Android Embedded,
+Go Mobile and Pion. Their respective upstream licenses and notices apply.
+Dependency versions are recorded in app/build.gradle.kts and core/go.sum.
