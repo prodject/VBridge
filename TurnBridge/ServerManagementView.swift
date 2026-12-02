@@ -38,7 +38,6 @@ struct ServerManagementView: View {
     @State private var showAlert = false
     @State private var showImportPicker = false
     @State private var shareItems: [Any] = []
-    @State private var copiedCurrentPassword = false
     @State private var backupStatus: ServerBackupStatus?
     @State private var isLoadingBackups = false
     @State private var backupEnabled = false
@@ -374,7 +373,7 @@ struct ServerManagementView: View {
                         }
                         Group {
                             VStack(alignment: .leading, spacing: 8) {
-                                TextField(isWDTTManagement ? "Password" : "Password (optional)", text: $newClientPassword)
+                                PasswordField(title: isWDTTManagement ? "Password" : "Password (optional)", text: $newClientPassword)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.caption)
@@ -427,17 +426,8 @@ struct ServerManagementView: View {
             NavigationStack {
                 Form {
                     Section(header: Text("Client")) {
-                        HStack {
-                            Text(String(repeating: "•", count: max(8, client.password.count)))
-                                .font(.caption.monospaced())
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Button("Copy") {
-                                UIPasteboard.general.string = client.password
-                                copiedCurrentPassword = true
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                        PasswordField(title: "Current Password", text: .constant(client.password), showsCopyButton: true, isReadOnly: true)
+                            .font(.caption.monospaced())
                         if client.owner != true { TextField("Label", text: $editedLabel) }
                         if isWDTTManagement {
                             TextField("VK Hash (optional)", text: $editedHash)
@@ -468,7 +458,7 @@ struct ServerManagementView: View {
                     if isWDTTManagement {
                         Section(header: Text("Password")) {
                             VStack(alignment: .leading, spacing: 8) {
-                                TextField("New Password", text: $editedNewPassword)
+                                PasswordField(title: "New Password", text: $editedNewPassword)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                 Button("Generate") {
@@ -499,11 +489,6 @@ struct ServerManagementView: View {
                     }
                 }
             }
-        }
-        .alert("Password Copied", isPresented: $copiedCurrentPassword) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("The current client password was copied to the clipboard.")
         }
     }
 

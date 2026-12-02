@@ -1479,13 +1479,7 @@ struct DeployView: View {
 
     @ViewBuilder
     private func secretField(_ title: String, text: Binding<String>) -> some View {
-        HStack(spacing: 12) {
-            SecureField(title, text: text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-            copyButton(for: text.wrappedValue)
-        }
+        PasswordField(title: title, text: text, showsCopyButton: true)
     }
 
     @ViewBuilder

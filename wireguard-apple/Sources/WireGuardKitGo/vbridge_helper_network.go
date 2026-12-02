@@ -245,6 +245,7 @@ func finishHelperNetwork(m *netguard.Manager) {
 	}
 	helperNetwork.CompareAndSwap(m, nil)
 	proxy.SetDialHook(nil)
+	proxy.SetVKCookieAuth(false, "", nil)
 }
 func waitHelperHandshake(ctx context.Context, dev *device.Device, timeout time.Duration) error {
 	timer := time.NewTimer(timeout)

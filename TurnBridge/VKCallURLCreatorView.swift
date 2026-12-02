@@ -2,66 +2,6 @@ import SwiftUI
 import WebKit
 import Security
 
-enum VKCookieStore {
-    private static let service = "app.vbridge.vk-auth"
-    private static let account = "vk-cookie"
-
-    struct Stored: Codable {
-        let cookieHeader: String
-        let expiry: Date
-        let savedAt: Date
-    }
-
-    @discardableResult
-    static func save(cookieHeader: String, expiry: Date) -> Bool {
-        let stored = Stored(cookieHeader: cookieHeader, expiry: expiry, savedAt: Date())
-        guard isValid(stored) else { return false }
-        guard let data = try? JSONEncoder().encode(stored) else { return false }
-
-        let attributes: [String: Any] = [kSecValueData as String: data,
-                                         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
-        var status = SecItemUpdate(baseQuery() as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(baseQuery().merging(attributes) { _, value in value } as CFDictionary, nil)
-        }
-        return status == errSecSuccess
-    }
-
-    static func load() -> Stored? {
-        var query = baseQuery()
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &out)
-        guard status == errSecSuccess, let data = out as? Data else { return nil }
-        return try? JSONDecoder().decode(Stored.self, from: data)
-    }
-
-    @discardableResult
-    static func delete() -> Bool {
-        let status = SecItemDelete(baseQuery() as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
-    }
-
-    static func isValid(now: Date = Date()) -> Bool {
-        guard let stored = load() else { return false }
-        return isValid(stored, now: now)
-    }
-
-    static func isValid(_ stored: Stored, now: Date = Date()) -> Bool {
-        stored.expiry > now && !stored.cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !stored.cookieHeader.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
-    }
-
-    private static func baseQuery() -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-    }
-}
-
 struct VKAuthorizationView: View {
     let onSuccess: () -> Void
     let onCancel: () -> Void
@@ -80,6 +20,7 @@ struct VKAuthorizationView: View {
                     return
                 }
                 if dismissOnCompletion { dismiss() }
+                UserDefaults.standard.set(true, forKey: "vkUseAccountAuth")
                 onSuccess()
             case .cancelled:
                 if dismissOnCompletion { dismiss() }
@@ -106,7 +47,7 @@ private struct VKAuthWebView: View {
     let onResult: (VKAuthResult) -> Void
 
     @State private var harvested = false
-    @State private var statusText = "Sign in to VK. The session will be saved for call creation."
+    @State private var statusText = "Sign in to VK. The session will be saved securely for connections and call creation."
 
     var body: some View {
         VStack(spacing: 0) {

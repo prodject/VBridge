@@ -70,8 +70,10 @@ static go_vm_stats_t go_get_vm_stats(void) {
 import "C"
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -220,13 +222,13 @@ type ProxyConfig struct {
 	// DeviceID is the stable per-install identifier sent in GETCONF (the
 	// server keys the minted WG device on it). The app should persist one in
 	// the App Group; if empty, the proxy generates a per-session UUID.
-	DeviceID string `json:"device_id,omitempty"`
-	UseCSQTT bool   `json:"use_csqtt,omitempty"`
-	CSQTTPassword string `json:"csqtt_password,omitempty"`
-	CSQTTWebPort int `json:"csqtt_web_port,omitempty"`
-	CSQTTClientTag string `json:"csqtt_client_tag,omitempty"`
-	CSQTTExtraThreads int `json:"csqtt_extra_threads,omitempty"`
-	CSQTTUseMasking *bool `json:"csqtt_use_masking,omitempty"`
+	DeviceID          string `json:"device_id,omitempty"`
+	UseCSQTT          bool   `json:"use_csqtt,omitempty"`
+	CSQTTPassword     string `json:"csqtt_password,omitempty"`
+	CSQTTWebPort      int    `json:"csqtt_web_port,omitempty"`
+	CSQTTClientTag    string `json:"csqtt_client_tag,omitempty"`
+	CSQTTExtraThreads int    `json:"csqtt_extra_threads,omitempty"`
+	CSQTTUseMasking   *bool  `json:"csqtt_use_masking,omitempty"`
 }
 
 // Legacy single-call entry point: starts VK bootstrap AND attaches WireGuard
@@ -997,6 +999,32 @@ func VBridgeWGRefreshCaptchaURL(tunnelHandle C.int32_t) *C.char {
 //	 "attempt":...,"token1":"...","client_id":"...","is_rate_limit":false}
 //	{"status":"error","message":"..."}
 //
+//export VBridgeWGValidateVKSession
+func VBridgeWGValidateVKSession(header *C.char) C.int32_t {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := proxy.ValidateVKCookieSession(ctx, C.GoString(header))
+	if err == nil {
+		return 1
+	}
+	if errors.Is(err, proxy.ErrVKCookieRejected) {
+		return 0
+	}
+	return -1
+}
+
+//export VBridgeWGGetVKAuthError
+func VBridgeWGGetVKAuthError() *C.char { return C.CString(proxy.VKCookieAuthError()) }
+
+//export VBridgeWGSetVKCookieAuth
+func VBridgeWGSetVKCookieAuth(enabled C.int32_t, header, linksJSON *C.char) {
+	var links []string
+	if linksJSON != nil {
+		_ = json.Unmarshal([]byte(C.GoString(linksJSON)), &links)
+	}
+	proxy.SetVKCookieAuth(enabled != 0, C.GoString(header), links)
+}
+
 //export VBridgeWGProbeVKCreds
 func VBridgeWGProbeVKCreds(linkID, vkHostIPsJSON, savedSID, savedKey, savedToken1, savedClientID *C.char, savedTs, savedAttempt C.double) *C.char {
 	gLinkID := C.GoString(linkID)
@@ -1020,7 +1048,11 @@ func VBridgeWGProbeVKCreds(linkID, vkHostIPsJSON, savedSID, savedKey, savedToken
 	resp := map[string]interface{}{}
 	creds, err := proxy.GetVKCreds(gLinkID, nil, gSavedSID, gSavedKey, float64(savedTs), float64(savedAttempt), gSavedToken1, gSavedClientID)
 	if err != nil {
-		if cerr, ok := err.(*proxy.CaptchaRequiredError); ok {
+		if errors.Is(err, proxy.ErrVKCookieRejected) {
+			resp["status"] = "error"
+			resp["auth_required"] = true
+			resp["message"] = "Saved VK session rejected. Sign in to VK again."
+		} else if cerr, ok := err.(*proxy.CaptchaRequiredError); ok {
 			resp["status"] = "captcha"
 			resp["captcha_url"] = cerr.ImageURL
 			resp["sid"] = cerr.SID

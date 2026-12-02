@@ -151,6 +151,12 @@ func getVKCredsViaVKCallsPath(linkID string) (*TURNCreds, error) {
 		log.Printf("vkcalls: step2 call unavailable (VK error %d: %s) — not falling back to legacy", fatal.Code, fatal.Message)
 		return nil, fatal
 	}
+	if item, ok := resp2["error"].(map[string]interface{}); ok {
+		code, _ := item["error_code"].(float64)
+		if code == 960 || code == 9005 {
+			return nil, &CallUnavailableError{Code: int(code), Message: "Call requires auth: anonymous calls are disabled"}
+		}
+	}
 	userIDFloat, err := extractFloatFromResp(resp2, "response", "user_id")
 	if err != nil {
 		return nil, fmt.Errorf("vkcalls step2 parse user_id: %w (resp: %v)", err, truncResp(resp2))

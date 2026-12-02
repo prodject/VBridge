@@ -63,7 +63,7 @@ struct OutboundManagementView: View {
                 TextField("Proxy Login", text: $externalLogin)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("Proxy Password", text: $externalPassword)
+                PasswordField(title: "Proxy Password", text: $externalPassword)
 
                 Button("Check Proxy") {
                     run(.init(
@@ -94,7 +94,7 @@ struct OutboundManagementView: View {
                 TextField("Proxy Login", text: $localLogin)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("Proxy Password", text: $localPassword)
+                PasswordField(title: "Proxy Password", text: $localPassword)
                 TextField("SOCKS5 Port", value: $localPort, format: .number)
                     .keyboardType(.numberPad)
 
@@ -170,7 +170,7 @@ struct OutboundManagementView: View {
                 TextField("SSH User", text: $otherServerUser)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("SSH Password", text: $otherServerPassword)
+                PasswordField(title: "SSH Password", text: $otherServerPassword)
                 TextField("WireGuard Port", value: $otherServerWGPort, format: .number)
                     .keyboardType(.numberPad)
                 TextField("WireGuard DNS", text: $otherServerDNS)

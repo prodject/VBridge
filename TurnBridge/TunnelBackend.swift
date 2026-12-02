@@ -111,6 +111,10 @@ struct TunnelStartConfiguration: Codable {
     var wgAddress: String? = nil
     var wgDNS: String? = nil
     var wgMTU: Int? = nil
+    var useVKCookieAuth = false
+    // Encoded only for the loopback helper request, never provider preferences.
+    var vkCookieHeader: String? = nil
+    var vkCookieExpiry: Double? = nil
 
     var normalizedWgQuickConfig: String {
         Self.normalizedWgQuickConfig(wgQuickConfig, listenAddr: listenAddr)
@@ -130,6 +134,7 @@ struct TunnelStartConfiguration: Codable {
             "turnPort": turnPort,
             "useUdp": useUdp,
             "transportMode": transportMode.rawValue,
+            "useVKCookieAuth": useVKCookieAuth,
             "wrapKeyHex": wrapKeyHex,
             "wdttPassword": wdttPassword,
             "wdttClientKey": wdttClientKey,
@@ -514,7 +519,15 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
             // ultimately starts the same provider, but keeping the exact
             // save -> reload -> settle -> startVPNTunnel sequence removes a
             // device-dependent lifecycle difference.
-            try session.startVPNTunnel()
+            var options: [String: NSObject]? = nil
+            if recoveryConfiguration?.providerConfiguration?["useVKCookieAuth"] as? Bool == true {
+                guard let stored = VKCookieStore.load(), VKCookieStore.isValid(stored) else {
+                    throw VKAccountAuthorizationError.required
+                }
+                options = ["vkCookieHeader": stored.cookieHeader as NSString,
+                           "vkCookieExpiry": NSNumber(value: stored.expiry.timeIntervalSince1970)]
+            }
+            try session.startVPNTunnel(options: options)
             scheduleProviderLaunchProbe(session)
             schedulePostStartDiagnosticIfNeeded(
                 session: session,

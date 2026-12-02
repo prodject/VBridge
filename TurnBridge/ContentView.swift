@@ -16,6 +16,7 @@ struct SettingsSheet: Identifiable {
 private struct CSQTTAuthorizationRequest: Identifiable {
     let id = UUID()
     let profileID: UUID
+    var requiresLinkToken = false
 }
 
 private struct ConnectionPingSample: Equatable {
@@ -438,6 +439,7 @@ struct ContentView: View {
     @State private var connectionPreparationGate = ConnectionPreparationGate()
     @State private var csqttAuthorizationProfileID: UUID?
     @State private var showCSQTTAuthorizationAlert = false
+    @State private var authorizationNeedsLinkToken = false
     @State private var csqttAuthorizationRequest: CSQTTAuthorizationRequest?
     @State private var csqttReconnectAfterAuthorization: UUID?
     @State private var csqttAuthorizationSaveError: String?
@@ -564,6 +566,10 @@ struct ContentView: View {
                 }, onCancel: {
                     csqttReconnectAfterAuthorization = nil
                     csqttAuthorizationRequest = nil
+                }, requiresLinkToken: request.requiresLinkToken, onSession: {
+                    guard csqttAuthorizationRequest?.id == request.id else { return }
+                    csqttReconnectAfterAuthorization = request.profileID
+                    csqttAuthorizationRequest = nil
                 })
             }
             .sheet(isPresented: $showConnectionQRScanner) {
@@ -671,12 +677,12 @@ struct ContentView: View {
                 Button("Sign in to VK") {
                     guard let id = csqttAuthorizationProfileID,
                           store.selectedProfileID == id,
-                          store.profiles.contains(where: { $0.id == id && $0.transportMode == .csqtt && $0.csqttHasAccessToken }) else { return }
-                    csqttAuthorizationRequest = CSQTTAuthorizationRequest(profileID: id)
+                          store.profiles.contains(where: { $0.id == id }) else { return }
+                    csqttAuthorizationRequest = CSQTTAuthorizationRequest(profileID: id, requiresLinkToken: authorizationNeedsLinkToken)
                 }
                 Button("Cancel", role: .cancel) { csqttAuthorizationProfileID = nil }
             } message: {
-                Text(CSQTTAuthorizationError.required.localizedDescription)
+                Text(authorizationNeedsLinkToken ? CSQTTAuthorizationError.required.localizedDescription : VKAccountAuthorizationError.required.localizedDescription)
             }
             .alert("Update Server Available", isPresented: $showWDTTServerUpdatePrompt) {
                 Button("Update With Safe Data") {
@@ -1254,7 +1260,8 @@ struct ContentView: View {
                 vpnStatus = .disconnected
                 SharedLogger.error("Pre-bootstrap failed: \(error.localizedDescription)")
                 endLiveActivity(profileName: profile.name, immediate: true)
-                if error is CSQTTAuthorizationError {
+                if error is CSQTTAuthorizationError || error is VKAccountAuthorizationError {
+                    authorizationNeedsLinkToken = error is CSQTTAuthorizationError
                     csqttAuthorizationProfileID = profile.id
                     showCSQTTAuthorizationAlert = true
                 } else if !(error is CancellationError) {
@@ -1292,7 +1299,6 @@ struct ContentView: View {
         guard let id = csqttReconnectAfterAuthorization else { return }
         csqttReconnectAfterAuthorization = nil
         guard store.selectedProfileID == id, let profile = store.selectedProfile,
-              profile.transportMode == .csqtt, profile.csqttHasAccessToken,
               vpnStatus == .disconnected || vpnStatus == .invalid else { return }
         connectTunnel(using: profile, resetCaptchaRecoveryState: true)
     }
@@ -1429,6 +1435,9 @@ struct ContentView: View {
         default: transportName = "WDTT"
         }
 
+        let useAccount = VKCookieStore.accountAuthEnabled
+        let header = useAccount ? VKCookieStore.validHeader() : ""
+        guard let header else { throw VKAccountAuthorizationError.required }
 #if targetEnvironment(macCatalyst)
         if profile.transportMode == .wdtt {
             SharedLogger.info("\(transportName) pre-bootstrap: skipped on macOS; privileged helper performs VK/TURN bootstrap")
@@ -1436,8 +1445,13 @@ struct ContentView: View {
         }
 #endif
         configureGoRuntimeForPreBootstrap()
+        let links = profile.vkLink.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ","))).filter { !$0.isEmpty }
+        let linksJSON = String(data: try JSONEncoder().encode(links), encoding: .utf8) ?? "[]"
+        header.withCString { cookie in
+            linksJSON.withCString { VBridgeWGSetVKCookieAuth(useAccount ? 1 : 0, cookie, $0) }
+        }
 
-        if let cached = CredCache.loadValidCred() {
+        if !useAccount, let cached = CredCache.loadValidCred() {
             SharedLogger.info("\(transportName) pre-bootstrap: using cached TURN cred addr=\(cached.address)")
             return cached
         }
@@ -1506,6 +1520,7 @@ struct ContentView: View {
                 }
 
             case .callUnavailable(let code, let message):
+                if code == 9005 || code == 960 { throw VKAccountAuthorizationError.required }
                 SharedLogger.error("\(transportName) pre-bootstrap: VK call unavailable code=\(code): \(message)")
                 throw preBootstrapError("VK returns error: \(message)")
 
@@ -1601,6 +1616,7 @@ struct ContentView: View {
                     isRateLimit: dict["is_rate_limit"] as? Bool ?? false
                 )
             default:
+                if (dict["auth_required"] as? Bool) == true { return .callUnavailable(code: 9005, message: "VK sign-in required") }
                 if (dict["call_unavailable"] as? Bool) == true {
                     return .callUnavailable(
                         code: dict["code"] as? Int ?? 0,

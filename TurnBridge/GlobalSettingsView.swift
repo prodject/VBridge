@@ -4,6 +4,7 @@ import Darwin
 import Network
 import UniformTypeIdentifiers
 import NetworkExtension
+import WireGuardKitGo
 
 struct TrustedWiFiSettings: Equatable {
     var enabled: Bool
@@ -1082,7 +1083,8 @@ struct GlobalSettingsView: View {
     @AppStorage("tetherProxyPort") private var tetherProxyPort = 9000
     @State private var trustedWiFiSummary = TrustedWiFiStorage.summary(TrustedWiFiStorage.load())
     @State private var showVKAuthorization = false
-    @State private var vkAuthorizationStatus = VKCookieStore.isValid() ? "VK session saved" : "No saved VK sessions"
+    @State private var vkAuthorizationStatus = VKCookieStore.statusText()
+    @AppStorage("vkUseAccountAuth") private var useVKAccountAuth = VKCookieStore.accountAuthEnabled
 
     var body: some View {
         Form {
@@ -1181,6 +1183,8 @@ struct GlobalSettingsView: View {
                     }
                 }
 
+                Toggle("Use VK account for connections", isOn: $useVKAccountAuth)
+
                 Button {
                     showVKAuthorization = true
                 } label: {
@@ -1278,14 +1282,34 @@ struct GlobalSettingsView: View {
         .sheet(isPresented: $showVKAuthorization) {
             VKAuthorizationView(
                 onSuccess: {
-                    vkAuthorizationStatus = "VK session saved"
+                    Task { await refreshVKAuthorizationStatus() }
                 },
                 onCancel: {}
             )
         }
         .onAppear {
             trustedWiFiSummary = TrustedWiFiStorage.summary(TrustedWiFiStorage.load())
-            vkAuthorizationStatus = VKCookieStore.isValid() ? "VK session saved" : "No saved VK sessions"
+            vkAuthorizationStatus = VKCookieStore.statusText()
+        }
+        .task { await refreshVKAuthorizationStatus() }
+    }
+
+    @MainActor
+    private func refreshVKAuthorizationStatus() async {
+        guard let stored = VKCookieStore.load(), VKCookieStore.isValid(stored) else {
+            vkAuthorizationStatus = VKCookieStore.statusText()
+            return
+        }
+        let savedStatus = VKCookieStore.statusText()
+        vkAuthorizationStatus = "Checking VK session…"
+        let result = await Task.detached(priority: .userInitiated) {
+            stored.cookieHeader.withCString { VBridgeWGValidateVKSession($0) }
+        }.value
+        guard !Task.isCancelled, VKCookieStore.load()?.savedAt == stored.savedAt else { return }
+        switch result {
+        case 1: vkAuthorizationStatus = savedStatus.replacingOccurrences(of: "saved until", with: "valid until")
+        case 0: vkAuthorizationStatus = "VK session rejected — sign in again"
+        default: vkAuthorizationStatus = "Unable to verify now. " + savedStatus
         }
     }
 }

@@ -1,18 +1,19 @@
 import SwiftUI
 
-/// Reuses VBridge's VK login/OAuth flow. A saved cookie is only a way to
-/// request a fresh token; the connection still checks that token with VK.
+/// Shared VK login for authenticated TURN and token-link recovery.
 struct CSQTTAuthorizationView: View {
     let onToken: (String) -> Void
     let onCancel: () -> Void
+    var requiresLinkToken = true
+    var onSession: () -> Void = {}
 
     @State private var needsLogin = !VKCookieStore.isValid()
 
     var body: some View {
         Group {
-            if needsLogin {
+            if needsLogin || !requiresLinkToken {
                 VKAuthorizationView(onSuccess: {
-                    needsLogin = false
+                    if requiresLinkToken { needsLogin = false } else { onSession() }
                 }, onCancel: onCancel, dismissOnCompletion: false)
             } else {
                 VKCallURLCreatorView(onSuccess: { _ in }, onCancel: onCancel, onNeedsLogin: {

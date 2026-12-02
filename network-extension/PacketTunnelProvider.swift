@@ -725,6 +725,20 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
         let transportMode = (providerConfiguration["transportMode"] as? String) ?? "wg"
         activeTransportMode = transportMode
+        let useVKCookieAuth = providerConfiguration["useVKCookieAuth"] as? Bool ?? false
+        if useVKCookieAuth {
+            guard let header = options?["vkCookieHeader"] as? String, !header.isEmpty,
+                  let expiry = options?["vkCookieExpiry"] as? NSNumber,
+                  expiry.doubleValue > Date().timeIntervalSince1970 else {
+                finishStartTunnel(NSError(domain: "VKAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open VBridge and sign in to VK before restarting this tunnel."]), stage: "vk_session_required")
+                return
+            }
+            let calls = (providerConfiguration["vkLink"] as? String ?? "").components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ","))).filter { !$0.isEmpty }
+            let json = (try? JSONEncoder().encode(calls)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            header.withCString { cookie in json.withCString { VBridgeWGSetVKCookieAuth(1, cookie, $0) } }
+        } else {
+            "".withCString { cookie in "[]".withCString { VBridgeWGSetVKCookieAuth(0, cookie, $0) } }
+        }
         let isWDTT = transportMode == "wdtt"
         let isCSQTT = transportMode == "csqtt"
         traceStartTunnel("transport mode resolved mode=\(transportMode) isWDTT=\(isWDTT) isCSQTT=\(isCSQTT)")
@@ -1622,10 +1636,19 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let self, self.vbridgeTunnelHandle >= 0,
                   let pointer = VBridgeWGGetStats(self.vbridgeTunnelHandle) else { return }
             defer { VBridgeWGFreeCString(pointer) }
-            // Telemetry is read-only. A delayed timer also occurs during normal
-            // background scheduling and is not evidence of a broken transport.
-            // Recovery belongs to wake()/the transport's own watchdog, never
-            // to the Live Activity polling interval.
+            // Stop only for an explicit VK credential rejection. Timer delays
+            // are normal during background scheduling; transport recovery stays
+            // with wake()/the transport watchdog.
+            if let authError = VBridgeWGGetVKAuthError() {
+                let message = String(cString: authError)
+                VBridgeWGFreeCString(authError)
+                if !message.isEmpty {
+                    VBridgeWGTurnOff(self.vbridgeTunnelHandle)
+                    self.vbridgeTunnelHandle = -1
+                    self.cancelTunnelWithError(NSError(domain: "VKAuthorization", code: 2, userInfo: [NSLocalizedDescriptionKey: "VK session expired or was rejected. Open VBridge and sign in again."]))
+                    return
+                }
+            }
             let data = Data(String(cString: pointer).utf8)
             guard let stats = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let active = (stats["active_conns"] ?? stats["active_workers"]) as? Int else { return }

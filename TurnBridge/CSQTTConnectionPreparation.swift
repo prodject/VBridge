@@ -67,3 +67,10 @@ struct ConnectionPreparationGate {
     mutating func cancel() { current = nil }
     func contains(_ id: UUID) -> Bool { current == id }
 }
+
+enum VKAccountAuthorizationError: LocalizedError {
+    case required
+    var errorDescription: String? {
+        "VK requires an authenticated account for this call. Sign in to VK in Settings, or sign in now."
+    }
+}

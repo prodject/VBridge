@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/csqtt25"
+	"github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
 	"golang.zx2c4.com/wireguard/tun"
 )
 
@@ -181,6 +182,12 @@ func (r *csqttRuntime) run() {
 		}
 		var err error
 		engine, err = r.dial(setupCtx, cfg)
+		if err != nil && proxy.VKCookieAuthError() != "" {
+			cancel()
+			r.setFatalError(errors.New(proxy.VKCookieAuthError()))
+			return
+		}
+
 		r.mu.Lock()
 		endedSetup := setupCtx.Err() != nil
 		r.setupCancel = nil

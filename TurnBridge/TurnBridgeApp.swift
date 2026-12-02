@@ -117,7 +117,10 @@ struct VBridge: App {
             csqttDeviceID: csqttDeviceID,
             csqttExtraThreads: csqttExtraThreads,
             csqttUseMasking: csqttUseMasking,
-            seededTURN: seededTURN
+            seededTURN: seededTURN,
+            useVKCookieAuth: transportMode != .wg && VKCookieStore.accountAuthEnabled,
+            vkCookieHeader: transportMode != .wg && VKCookieStore.accountAuthEnabled ? VKCookieStore.validHeader() : nil,
+            vkCookieExpiry: VKCookieStore.load()?.expiry.timeIntervalSince1970
         )
         tunnelBackend.start(configuration, completionHandler: completionHandler)
     }

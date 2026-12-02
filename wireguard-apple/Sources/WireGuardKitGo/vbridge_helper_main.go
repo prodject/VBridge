@@ -38,6 +38,9 @@ const (
 )
 
 type tunnelStartConfiguration struct {
+	UseVKCookieAuth         bool        `json:"useVKCookieAuth"`
+	VKCookieHeader          string      `json:"vkCookieHeader"`
+	VKCookieExpiry          float64     `json:"vkCookieExpiry"`
 	VKLink                  string      `json:"vkLink"`
 	PeerAddr                string      `json:"peerAddr"`
 	ListenAddr              string      `json:"listenAddr"`
@@ -221,6 +224,25 @@ func (s *helperServer) handleStart(w http.ResponseWriter, r *http.Request) {
 	// before bootstrap in beginHelperNetwork. Finish owns its stop/undo.
 	tunnel.stopMonitor = func() { finishHelperNetwork(routes) }
 	s.active = tunnel
+	if cfg.UseVKCookieAuth {
+		go func() {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				s.mu.Lock()
+				if s.active != tunnel {
+					s.mu.Unlock()
+					return
+				}
+				if proxy.VKCookieAuthError() != "" {
+					s.stopLocked()
+					s.mu.Unlock()
+					return
+				}
+				s.mu.Unlock()
+			}
+		}()
+	}
 	if tunnel.csqtt != nil {
 		go func() {
 			<-tunnel.csqtt.doneCh
@@ -298,6 +320,11 @@ func (s *helperServer) stopLocked() {
 }
 
 func startTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activeTunnel, error) {
+	if cfg.UseVKCookieAuth && (strings.TrimSpace(cfg.VKCookieHeader) == "" || cfg.VKCookieExpiry <= float64(time.Now().Unix())) {
+		return nil, proxy.ErrVKCookieRejected
+	}
+	proxy.SetVKCookieAuth(cfg.UseVKCookieAuth, cfg.VKCookieHeader, []string{cfg.VKLink})
+
 	switch cfg.TransportMode {
 	case "csqtt":
 		return startCSQTTTunnel(ctx, cfg)

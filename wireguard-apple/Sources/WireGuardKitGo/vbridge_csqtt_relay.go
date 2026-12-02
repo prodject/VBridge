@@ -53,7 +53,17 @@ func (c *csqttRelayConn) Close() error {
 
 func (r *csqttRuntime) dialRelay(ctx context.Context, workerID int) (net.PacketConn, net.Addr, func(), error) {
 	// Worker numbers on the 2.5 wire are one-based.
-	cred, err := r.getCreds(ctx, r.hashes[(workerID-1)%len(r.hashes)])
+	var cred *turnCred
+	var err error
+	if proxy.VKCookieAuthEnabled() {
+		var c *proxy.TURNCreds
+		c, err = proxy.VKCookieCredForSlot(ctx, (workerID-1)/10, r.config.TurnServer, r.config.TurnPort, nil)
+		if err == nil {
+			cred = &turnCred{user: c.Username, pass: c.Password, addr: c.Address, turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}
+		}
+	} else {
+		cred, err = r.getCreds(ctx, r.hashes[(workerID-1)%len(r.hashes)])
+	}
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("csqtt 2.5: TURN credentials: %w", err)
 	}

@@ -140,7 +140,7 @@ struct SettingsView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 
-                    SecureField("WDTT Password", text: binding(\.wdttPassword))
+                    PasswordField(title: "WDTT Password", text: binding(\.wdttPassword))
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 
@@ -175,7 +175,7 @@ struct SettingsView: View {
 
             if profile.transportMode == .csqtt {
                 Section(header: Text("CSQTT 2.5")) {
-                    SecureField("CSQTT Password", text: binding(\.csqttPassword))
+                    PasswordField(title: "CSQTT Password", text: binding(\.csqttPassword))
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 

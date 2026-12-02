@@ -214,6 +214,12 @@ func isTransientNetworkError(err error) bool {
 // (the saved token1 is bound to a specific client_id, so on a captcha-retry we MUST
 // reuse the same client). When empty, the normal client_id rotation+shuffle applies.
 func GetVKCreds(linkID string, captchaSolver CaptchaSolver, solvedCaptchaSID, solvedCaptchaKey string, solvedCaptchaTs, solvedCaptchaAttempt float64, savedToken1, savedClientID string) (*TURNCreds, error) {
+	if VKCookieAuthEnabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return GetVKCookieProbe(ctx, linkID)
+	}
+
 	// VK Calls captcha-free path (added 2026-05-17 — see creds_vkcalls.go).
 	//
 	// Try this first on FRESH fetches only. Skip on captcha retry because:
@@ -1148,7 +1154,8 @@ type credPool struct {
 	// Returns (address "host:port", creds, err). On CaptchaRequiredError
 	// the pool may choose to fall back to an existing entry instead of
 	// surfacing the error.
-	fetch func(allowCaptchaBlock bool) (string, *TURNCreds, error)
+	fetch     func(allowCaptchaBlock bool) (string, *TURNCreds, error)
+	fetchSlot func(int, []string) (string, *TURNCreds, error)
 
 	// cachePath is the on-disk JSON file that persists the pool across
 	// extension launches. Empty disables persistence. The file lives in
@@ -1930,7 +1937,7 @@ func (cp *credPool) get(connIdx int, allowCaptchaBlock bool) (string, *TURNCreds
 	cp.mu.Unlock()
 
 	// Inline fetch — runs WITHOUT mu so get() on other slots stays fast.
-	addr, creds, fetchErr := cp.fetch(allowCaptchaBlock)
+	addr, creds, fetchErr := cp.fetchForSlot(target, allowCaptchaBlock)
 
 	cp.mu.Lock()
 	cp.pool[target].fetching = false
@@ -2419,7 +2426,7 @@ func (cp *credPool) tryFill(slot int, allowCaptchaBlock bool, abortIfAvailableGT
 	cp.pool[slot].fetching = true
 	cp.mu.Unlock()
 
-	addr, creds, err := cp.fetch(allowCaptchaBlock)
+	addr, creds, err := cp.fetchForSlot(slot, allowCaptchaBlock)
 
 	cp.mu.Lock()
 	cp.pool[slot].fetching = false
@@ -2907,4 +2914,19 @@ func extractCaptcha(resp map[string]interface{}) (sid, captchaURL string, captch
 	}
 
 	return sid, captchaURL, captchaTs, captchaAttempt
+}
+
+func (cp *credPool) fetchForSlot(slot int, allow bool) (string, *TURNCreds, error) {
+	if cp.fetchSlot == nil {
+		return cp.fetch(allow)
+	}
+	cp.mu.Lock()
+	var held []string
+	for i, e := range cp.pool {
+		if i != slot && e.creds != nil && e.addr != "" {
+			held = append(held, e.addr)
+		}
+	}
+	cp.mu.Unlock()
+	return cp.fetchSlot(slot, held)
 }

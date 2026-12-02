@@ -395,6 +395,13 @@ type Proxy struct {
 
 // NewProxy creates a new proxy instance.
 func NewProxy(cfg Config) *Proxy {
+	if VKCookieAuthEnabled() {
+		cfg.CredCacheMode = VKCredentialCacheMode()
+		// A seed carries only one address, and could duplicate a disk slot
+		// for the same account/relay. Cookie slots mint/refresh explicitly.
+		cfg.SeededTURN = nil
+	}
+
 	if cfg.NumConns <= 0 {
 		cfg.NumConns = 1
 	}
@@ -483,6 +490,20 @@ func NewProxy(cfg Config) *Proxy {
 	// VK-supplied expiry timestamp (see parseCredExpiry / credExpiryBuffer
 	// in creds.go) — no separate TTL setting needed.
 	p.credPool = newCredPool(ctx, poolSizeForNumConns(cfg.NumConns), cfg.CredPoolCooldown, cfg.CredCachePath, cfg.CredCacheMode, p.fetchFreshCreds)
+	if VKCookieAuthEnabled() {
+		p.credPool.fetchSlot = func(slot int, held []string) (string, *TURNCreds, error) {
+			c, err := VKCookieCredForSlot(p.ctx, slot, p.config.TurnServer, p.config.TurnPort, held)
+			if err != nil {
+				if errors.Is(err, ErrVKCookieRejected) {
+					p.signalBootstrapDone(err)
+				}
+				return "", nil, err
+			}
+			host, _, _ := net.SplitHostPort(c.Address)
+			p.turnServerIP.Store(host)
+			return c.Address, c, nil
+		}
+	}
 
 	// Seed slot 0 with pre-fetched TURN creds (from main app's pre-bootstrap
 	// captcha flow). The first conn's get() returns these without an API

@@ -38,6 +38,9 @@ extern void VBridgeWGWakeHealthCheck(int32_t handle);
 extern void VBridgeWGPathChanged(int32_t handle);
 extern void VBridgeWGPathInTransition(int32_t handle);
 extern void VBridgeWGLogPathSnapshot(int32_t handle, char *label);
+extern int32_t VBridgeWGValidateVKSession(const char *header);
+extern char *VBridgeWGGetVKAuthError(void);
+extern void VBridgeWGSetVKCookieAuth(int32_t enabled, const char *header, const char *linksJSON);
 extern char *VBridgeWGProbeVKCreds(
     const char *linkID,
     const char *vkHostIPsJSON,
