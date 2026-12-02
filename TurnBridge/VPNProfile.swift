@@ -4,12 +4,19 @@ struct SeededTURNCredentials: Codable, Equatable {
     let address: String
     let username: String
     let password: String
+    var addresses: [String]? = nil
 
-    var providerConfiguration: [String: String] {
+    var relayAddresses: [String] {
+        var seen = Set<String>()
+        return ([address] + (addresses ?? [])).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    var providerConfiguration: [String: Any] {
         [
             "address": address,
             "username": username,
-            "password": password
+            "password": password,
+            "addresses": relayAddresses
         ]
     }
 }

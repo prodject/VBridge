@@ -232,6 +232,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var activeProvisionFallbackDNS = ""
     private var activeProvisionMTU = "1280"
     private var activeTunnelRemoteAddress = "10.0.0.1"
+    private var activeTURNRelayAddresses: [String] = []
 
 	    private lazy var adapter: WireGuardAdapter = {
         return WireGuardAdapter(with: self) { [weak self] _, message in
@@ -656,6 +657,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         providerTraceBufferLock.lock()
         providerTraceBuffer.removeAll(keepingCapacity: true)
         providerTraceBufferLock.unlock()
+        activeTURNRelayAddresses = []
 
         VBridgeLiveActivityStore.clearConnectionTelemetry()
         func finishStartTunnel(_ error: Error?, stage: String) {
@@ -670,7 +672,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.configureTrustedWiFiFlow()
                 }
             }
-            completionHandler(error)
+            if let error {
+                // NSError crosses NetworkExtension's disconnect boundary. File
+                // logging and shared preferences are optional in re-signed IPAs.
+                let underlying = error as NSError
+                completionHandler(NSError(domain: "VBridge.TunnelStartup", code: underlying.code,
+                    userInfo: [NSLocalizedDescriptionKey: "\(stage): \(underlying.localizedDescription)"]))
+            } else {
+                completionHandler(nil)
+            }
         }
 
         SharedLogger.markTunnelProviderStarted()
@@ -821,7 +831,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let csqttDeviceID = (providerConfiguration["csqttDeviceID"] as? String) ?? ""
         let csqttExtraThreads = max((providerConfiguration["csqttExtraThreads"] as? Int) ?? 0, 0)
         let csqttUseMasking = (providerConfiguration["csqttUseMasking"] as? Bool) ?? true
-        let seededTURN = providerConfiguration["seededTURN"] as? [String: String]
+        let seededTURN = providerConfiguration["seededTURN"] as? [String: Any]
         traceStartTunnel("proxy parameters ready peer=\(peerAddr) listen=\(listenAddr) requestedN=\(nValueInt) effectiveN=\(nValue) seededTURN=\(seededTURN != nil)")
 
         if useSingleProxyWorker && requestedNValue != 1 {
@@ -884,7 +894,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             traceStartTunnel("VBridgeWGStartVKBootstrap returned handle=\(handle)")
             guard handle >= 0 else {
                 SharedLogger.error("VBridgeWGStartVKBootstrap failed: \(handle)", source: .tunnel)
-                finishStartTunnel(PacketTunnelProviderError.invalidProtocolConfiguration, stage: "bootstrap_start_failed")
+                finishStartTunnel(isCSQTT ? self.csqttRuntimeError(handle: handle, fallback: "CSQTT configuration rejected") : PacketTunnelProviderError.invalidProtocolConfiguration, stage: "bootstrap_start_failed")
                 return
             }
             self.vbridgeTunnelHandle = handle
@@ -899,6 +909,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let bootstrapElapsed = Int(Date().timeIntervalSince(bootstrapStartedAt) * 1000)
             traceStartTunnel("bootstrap ready returned value=\(ready) elapsedMs=\(bootstrapElapsed)")
             guard ready == 1 else {
+                let failure: Error = isCSQTT
+                    ? self.csqttRuntimeError(handle: handle, fallback: ready == 0 ? "CSQTT bootstrap timed out" : "CSQTT bootstrap failed")
+                    : PacketTunnelProviderError.invalidProtocolConfiguration
                 VBridgeWGTurnOff(handle)
                 self.vbridgeTunnelHandle = -1
                 if ready == 0 {
@@ -906,7 +919,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 } else {
                     SharedLogger.error("VK/TURN bootstrap failed after \(bootstrapElapsed)ms: \(ready)", source: .tunnel)
                 }
-                finishStartTunnel(PacketTunnelProviderError.invalidProtocolConfiguration, stage: "bootstrap_ready_failed")
+                finishStartTunnel(failure, stage: "bootstrap_ready_failed")
                 return
             }
             NSLog("CSQTT/WDTT: bootstrap ready handle=%d elapsedMs=%d", handle, bootstrapElapsed)
@@ -959,11 +972,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard let provisionJSON = self.waitForCSQTTProvision(handle: handle, timeoutMs: 30000),
                       let provision = try? JSONDecoder().decode(CSQTTProvision.self, from: Data(provisionJSON.utf8)),
                       !provision.address.isEmpty else {
+                    let failure = self.csqttRuntimeError(handle: handle, fallback: "CSQTT server configuration is unavailable or invalid")
                     VBridgeWGTurnOff(handle)
                     self.vbridgeTunnelHandle = -1
                     let elapsed = Int(Date().timeIntervalSince(provisionStartedAt) * 1000)
                     SharedLogger.error("CSQTT provision failed or timed out after \(elapsed)ms", source: .tunnel)
-                    finishStartTunnel(PacketTunnelProviderError.invalidProtocolConfiguration, stage: "csqtt_provision_failed")
+                    finishStartTunnel(failure, stage: "csqtt_provision_failed")
                     return
                 }
                 let provisionElapsed = Int(Date().timeIntervalSince(provisionStartedAt) * 1000)
@@ -973,6 +987,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.activeProvisionAddress = provision.address
                 self.activeProvisionFallbackDNS = provision.dns
                 self.activeProvisionMTU = String(provision.mtu > 0 ? provision.mtu : 1280)
+                self.activeTURNRelayAddresses = provision.turn_addresses ?? []
                 networkSettings = self.createTunnelSettings(
                     address: provision.address,
                     dns: effectiveDNSString(mode: dnsMode, primary: dnsPrimary, secondary: dnsSecondary, fallbackDNS: provision.dns),
@@ -1032,6 +1047,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     }
                     traceStartTunnel("attach returned result=\(attachResult)")
                     guard attachResult == 1 else {
+                        let failure: Error = isCSQTT
+                            ? self.csqttRuntimeError(handle: handle, fallback: "CSQTT could not attach the TUN interface")
+                            : PacketTunnelProviderError.invalidProtocolConfiguration
                         VBridgeWGTurnOff(handle)
                         self.vbridgeTunnelHandle = -1
                         if isCSQTT {
@@ -1039,7 +1057,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                         } else {
                             SharedLogger.error("VBridgeWGAttachWireGuard failed: \(attachResult)", source: .wireguard)
                         }
-                        finishStartTunnel(PacketTunnelProviderError.invalidProtocolConfiguration, stage: "attach_failed")
+                        finishStartTunnel(failure, stage: "attach_failed")
                         return
                     }
                     NSLog("CSQTT/WDTT: attach success handle=%d mode=%@", handle, transportMode)
@@ -1071,6 +1089,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let dns: String
         let mtu: Int
         let localPort: Int?
+        let turn_addresses: [String]?
     }
 
     private func makeAntonProxyConfigJSON(
@@ -1093,7 +1112,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         csqttDeviceID: String,
         csqttExtraThreads: Int,
         csqttUseMasking: Bool,
-        seededTURN: [String: String]?
+        seededTURN: [String: Any]?
     ) -> String? {
         let useWDTT = mode == "wdtt"
         let useCSQTT = mode == "csqtt"
@@ -1133,11 +1152,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             payload["csqtt_use_masking"] = csqttUseMasking
         }
         if let seededTURN,
-           let address = seededTURN["address"], !address.isEmpty,
-           let username = seededTURN["username"], !username.isEmpty,
-           let password = seededTURN["password"], !password.isEmpty {
+           let address = seededTURN["address"] as? String, !address.isEmpty,
+           let username = seededTURN["username"] as? String, !username.isEmpty,
+           let password = seededTURN["password"] as? String, !password.isEmpty {
             payload["seeded_turn"] = [
                 "address": address,
+                "addresses": seededTURN["addresses"] as? [String] ?? [address],
                 "username": username,
                 "password": password
             ]
@@ -1197,6 +1217,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         return json.isEmpty ? nil : json
     }
 
+    private func csqttRuntimeError(handle: Int32, fallback: String) -> NSError {
+        var message = fallback
+        if let pointer = VBridgeWGGetCSQTTError(handle) {
+            defer { free(UnsafeMutableRawPointer(pointer)) }
+            let detail = String(cString: pointer)
+            if !detail.isEmpty { message = detail }
+        }
+        return NSError(domain: "VBridge.CSQTT", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     private func waitForCSQTTProvision(handle: Int32, timeoutMs: Int32) -> String? {
         guard let pointer = VBridgeWGWaitCSQTTProvision(handle, timeoutMs) else {
             return nil
@@ -1245,6 +1275,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             settings.mtu = NSNumber(value: 1280)
         }
         applySplitTunnelConfiguration(splitTunnel, to: settings)
+        // Every bootstrap relay must remain reachable through the physical
+        // network after installing the default route, including the second
+        // endpoint returned by VK. Keep this snapshot for routing re-applies.
+        let relayRoutes = activeTURNRelayAddresses.compactMap { endpoint -> NEIPv4Route? in
+            guard let host = URLComponents(string: "turn://\(endpoint)")?.host,
+                  IPv4Address(host) != nil else { return nil }
+            return NEIPv4Route(destinationAddress: host, subnetMask: "255.255.255.255")
+        }
+        ipv4.excludedRoutes = deduplicatedIPv4Routes((ipv4.excludedRoutes ?? []) + relayRoutes)
         return settings
     }
 

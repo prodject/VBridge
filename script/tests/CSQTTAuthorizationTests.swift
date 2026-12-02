@@ -25,6 +25,18 @@ private final class MockVKProtocol: URLProtocol {
 @main
 private struct Tests {
     static func main() async throws {
+        // A preferences snapshot is the entire handoff: no App Group or file URL.
+        let oldSeed = try JSONDecoder().decode(SeededTURNCredentials.self,
+            from: Data(#"{"address":"203.0.113.1:19302","username":"u","password":"p"}"#.utf8))
+        try check(oldSeed.relayAddresses == ["203.0.113.1:19302"], "Legacy seeds remain readable")
+        let seed = SeededTURNCredentials(address: oldSeed.address, username: "u", password: "p",
+            addresses: [oldSeed.address, "203.0.113.2:19302"])
+        let preferences = try PropertyListSerialization.data(fromPropertyList: ["seededTURN": seed.providerConfiguration],
+            format: .binary, options: 0)
+        let restored = try PropertyListSerialization.propertyList(from: preferences, format: nil) as! [String: Any]
+        let snapshot = restored["seededTURN"] as! [String: Any]
+        try check(snapshot["addresses"] as? [String] == [oldSeed.address, "203.0.113.2:19302"],
+            "All relays survive NetworkExtension preferences without App Group")
         let now = Date(timeIntervalSince1970: 1_000_000)
         for (header, expiry, valid) in [("remixsid=example", now.addingTimeInterval(60), true),
                                         ("remixsid=example", now, false),

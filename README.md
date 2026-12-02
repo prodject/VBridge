@@ -183,6 +183,13 @@ iOS account-mode tunnel must be started from VBridge; an extension restart
 without those options requires reopening the app. macOS passes it to the local
 privileged helper. Raw cookies and access tokens are excluded from diagnostics.
 
+CSQTT 2.5 also starts without an App Group: the app obtains TURN credentials
+before starting the VPN and passes all relay addresses in the VPN preferences.
+The extension waits 1.5 seconds for iOS network policy to settle, then leases
+at most ten connections per credential/relay pair. Shared credential files are
+optional. Startup failures include the failed stage and CSQTT error in the
+system disconnect report, which the app can read without shared storage.
+
 CSQTT token links also use their profile token from Keychain with `calls.start`
 to obtain a call before TURN bootstrap. Missing/rejected tokens offer VK
 login/OAuth recovery; the replacement updates only that profile. Network and
@@ -325,7 +332,9 @@ current helper's cleanup mode and keeps state if cleanup fails. Older helpers
 without that interface require an update before their recorded state can be
 cleaned safely.
 
-The release workflow is restored to the version from commit `35664e8`.
+The release workflow publishes the IPA as a non-draft pre-release and attaches
+the DMG when its parallel build finishes. Both uploads verify the release state
+and the presence of the uploaded file.
 Additional CSQTT/network checks are available through the scripts under
 `script/` and Go tests under `pkg/netguard`; they do not add release jobs.
 The final real-server, sleep/handover and concurrent-VPN checks still require

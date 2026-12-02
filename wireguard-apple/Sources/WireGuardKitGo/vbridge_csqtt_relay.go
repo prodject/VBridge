@@ -52,33 +52,27 @@ func (c *csqttRelayConn) Close() error {
 }
 
 func (r *csqttRuntime) dialRelay(ctx context.Context, workerID int) (net.PacketConn, net.Addr, func(), error) {
-	// Worker numbers on the 2.5 wire are one-based.
-	var cred *turnCred
-	var err error
-	if proxy.VKCookieAuthEnabled() {
-		var c *proxy.TURNCreds
-		c, err = proxy.VKCookieCredForSlot(ctx, (workerID-1)/10, r.config.TurnServer, r.config.TurnPort, nil)
-		if err == nil {
-			cred = &turnCred{user: c.Username, pass: c.Password, addr: c.Address, turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}
-		}
-	} else {
-		cred, err = r.getCreds(ctx, r.hashes[(workerID-1)%len(r.hashes)])
-	}
+	// Lease a real relay quota; seeded credentials are usable without an
+	// App Group, disk cache, or another VK request during bootstrap.
+	cred, release, err := r.creds.acquire(ctx, workerID, r.hashes[(workerID-1)%len(r.hashes)])
 	if err != nil {
+		if reason := proxy.VKCookieAuthError(); reason != "" {
+			r.setFatalError(fmt.Errorf("%s", reason))
+		}
 		return nil, nil, nil, fmt.Errorf("csqtt 2.5: TURN credentials: %w", err)
 	}
-	address, host, err := csqttTURNAddress(cred, workerID, r.config.TurnServer, r.config.TurnPort)
+	address, host, err := csqttTURNAddress(cred, 1, "", "")
 	if err != nil {
+		release()
 		return nil, nil, nil, err
 	}
-	// Only the setup context bounds allocation. The engine owns the returned
-	// socket for the entire stream; successful Dial does not end that socket.
 	conn, err := dialCSQTTRelay(ctx, address, cred.user, cred.pass, r.peerAddr, r.config.UseUDP)
 	if err != nil {
+		release()
 		return nil, nil, nil, err
 	}
 	r.turnServerIP.Store(host)
-	return conn, r.peerAddr, func() { _ = conn.Close() }, nil
+	return conn, r.peerAddr, func() { _ = conn.Close(); release() }, nil
 }
 
 func csqttTURNAddress(cred *turnCred, workerID int, hostOverride, portOverride string) (string, string, error) {

@@ -247,7 +247,9 @@ jobs:
           tag_name: vbridge-${{ steps.package.outputs.app_version }}-${{ github.sha }}
           name: VBridge ${{ steps.package.outputs.app_version }}
           target_commitish: ${{ github.sha }}
+          draft: false
           prerelease: true
+          fail_on_unmatched_files: true
           generate_release_notes: false
           body: |
             Automated build for commit `${{ github.sha }}`.
@@ -258,6 +260,18 @@ jobs:
             IPA: `${{ steps.package.outputs.ipa_filename }}`
             macOS artifacts are attached when the parallel macOS build finishes.
           files: ${{ steps.package.outputs.ipa_path }}
+
+      - name: Verify published IPA pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: vbridge-${{ steps.package.outputs.app_version }}-${{ github.sha }}
+          IPA_FILENAME: ${{ steps.package.outputs.ipa_filename }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease,assets \
+            | jq -e --arg asset "$IPA_FILENAME" \
+                '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
 
   build-macos:
     needs: [prepare-version, test-simple-backups]
@@ -510,6 +524,11 @@ jobs:
                 "${{ steps.package_macos.outputs.dmg_path }}" \
                 --repo "$GITHUB_REPOSITORY" \
                 --clobber
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --json isDraft,isPrerelease,assets \
+                | jq -e --arg asset "${{ steps.package_macos.outputs.dmg_filename }}" \
+                    '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
               exit 0
             fi
             sleep 10

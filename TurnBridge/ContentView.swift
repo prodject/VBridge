@@ -1614,7 +1614,8 @@ struct ContentView: View {
                 let creds = SeededTURNCredentials(
                     address: dict["turn_address"] as? String ?? "",
                     username: dict["turn_username"] as? String ?? "",
-                    password: dict["turn_password"] as? String ?? ""
+                    password: dict["turn_password"] as? String ?? "",
+                    addresses: dict["turn_addresses"] as? [String]
                 )
                 guard !creds.address.isEmpty, !creds.username.isEmpty, !creds.password.isEmpty else {
                     return .error("probe returned empty TURN credentials")

@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	csqttTunOffset = 4
+	csqttTunOffset    = 4
+	csqttSeededSettle = 1500 * time.Millisecond
 	// Keep the interface below the iOS tunnel's MTU ceiling. The 2.5 engine
 	// fragments IP packets larger than WholeMax itself.
 	csqttDefaultMTU       = 1400
@@ -35,10 +36,11 @@ const (
 )
 
 type csqttProvision struct {
-	Address   string `json:"address"`
-	DNS       string `json:"dns"`
-	MTU       int    `json:"mtu"`
-	LocalPort int    `json:"local_port"`
+	Address       string   `json:"address"`
+	DNS           string   `json:"dns"`
+	MTU           int      `json:"mtu"`
+	LocalPort     int      `json:"local_port"`
+	TURNAddresses []string `json:"turn_addresses,omitempty"`
 }
 
 type csqttStats struct {
@@ -71,8 +73,8 @@ type csqttRuntime struct {
 	config      ProxyConfig
 	localPort   string
 	workerCount int
-	getCreds    getCredsFunc
-	resetCreds  func()
+	creds       *csqttCredentialPool
+	settleDelay time.Duration
 
 	mu          sync.Mutex // engine, setupCancel, pendingWake, TUN and provisioning
 	engine      csqttEngine
@@ -91,6 +93,52 @@ type csqttRuntime struct {
 	droppedDown  atomic.Int64
 	turnServerIP atomic.Value
 	dial         func(context.Context, csqtt25.ClientConfig) (csqttEngine, error)
+}
+
+var csqttStartError struct {
+	sync.Mutex
+	err error
+}
+
+// The app receives this through fetchLastDisconnectError, even when the
+// extension cannot write into a shared App Group log directory.
+//
+//export VBridgeWGGetCSQTTError
+func VBridgeWGGetCSQTTError(handle C.int32_t) *C.char {
+	return C.CString(csqttErrorText(int32(handle)))
+}
+
+func csqttErrorText(handle int32) string {
+	if handle < 0 {
+		csqttStartError.Lock()
+		defer csqttStartError.Unlock()
+		if csqttStartError.err != nil {
+			return csqttStartError.err.Error()
+		}
+		return ""
+	}
+	tunnelsMu.Lock()
+	entry := tunnels[handle]
+	tunnelsMu.Unlock()
+	if entry == nil || entry.csqtt == nil {
+		return ""
+	}
+	r := entry.csqtt
+	err := r.fatalError()
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	secrets := []string{r.config.CSQTTPassword}
+	if seed := r.config.SeededTURN; seed != nil {
+		secrets = append(secrets, seed.Password, seed.Username)
+	}
+	for _, secret := range secrets {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[redacted]")
+		}
+	}
+	return message
 }
 
 func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
@@ -134,24 +182,68 @@ func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
 		},
 	}
 	source := getCredsFunc(getVKTurnCredWithFallback)
-	if seed := config.SeededTURN; seed != nil && strings.TrimSpace(seed.Address) != "" {
-		source = csqttSeededCredentialSource(&turnCred{
-			user: seed.Username, pass: seed.Password, addr: strings.TrimSpace(seed.Address),
-			turnURLs: []string{strings.TrimSpace(seed.Address)},
-			lifetime: 10 * time.Minute, fetchedAt: time.Now(),
-		})
+	var seed *turnCred
+	if c := config.SeededTURN; c != nil && strings.TrimSpace(c.Address) != "" {
+		seed = &turnCred{user: c.Username, pass: c.Password, addr: c.Address,
+			turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}
+		r.settleDelay = csqttSeededSettle
 	}
-	r.getCreds, r.resetCreds = poolCreds(source, ceilDiv(workers, 12))
+	if proxy.VKCookieAuthEnabled() {
+		// The lease pool owns the active relay set. Reuse the mint slot so
+		// released/expired relays are not permanently reserved by old slots.
+		source = func(ctx context.Context, _ string) (*turnCred, error) {
+			c, err := proxy.VKCookieCredForSlot(ctx, 0, config.TurnServer, config.TurnPort, r.creds.activeAddresses())
+			if err != nil {
+				return nil, err
+			}
+			return &turnCred{user: c.Username, pass: c.Password, addr: c.Address,
+				turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}, nil
+		}
+	}
+	normalizedSource := func(ctx context.Context, hash string) (*turnCred, error) {
+		cred, err := source(ctx, hash)
+		if err != nil {
+			return nil, err
+		}
+		return normalizeCSQTTCred(cred, config.TurnServer, config.TurnPort)
+	}
+	if seed != nil {
+		seed, err = normalizeCSQTTCred(seed, config.TurnServer, config.TurnPort)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+	r.creds = newCSQTTCredentialPool(seed, normalizedSource)
 	return r, nil
 }
 
-func csqttSeededCredentialSource(seed *turnCred) getCredsFunc {
-	return func(context.Context, string) (*turnCred, error) {
-		if seed == nil {
-			return nil, errors.New("csqtt 2.5: missing seeded credentials")
-		}
-		return cloneTurnCred(seed), nil
+func normalizeCSQTTCred(cred *turnCred, host, port string) (*turnCred, error) {
+	if cred == nil {
+		return nil, errors.New("csqtt 2.5: empty TURN credentials")
 	}
+	copy := cloneTurnCred(cred)
+	copy.turnURLs = nil
+	addresses := append([]string{cred.addr}, cred.turnURLs...)
+	seen := make(map[string]bool)
+	for _, address := range addresses {
+		if address == "" {
+			continue
+		}
+		endpoint, _, err := csqttTURNAddress(&turnCred{addr: address}, 1, host, port)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[endpoint] {
+			copy.turnURLs = append(copy.turnURLs, endpoint)
+			seen[endpoint] = true
+		}
+	}
+	if len(copy.turnURLs) == 0 {
+		return nil, errors.New("csqtt 2.5: credentials have no TURN address")
+	}
+	copy.addr = copy.turnURLs[0]
+	return copy, nil
 }
 
 func (r *csqttRuntime) Start() {
@@ -161,6 +253,15 @@ func (r *csqttRuntime) Start() {
 func (r *csqttRuntime) run() {
 	defer close(r.doneCh)
 	defer r.closeTUN()
+	if r.settleDelay > 0 {
+		timer := time.NewTimer(r.settleDelay)
+		defer timer.Stop()
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
 	var engine csqttEngine
 	for {
 		r.mu.Lock()
@@ -228,6 +329,7 @@ func (r *csqttRuntime) run() {
 		r.setFatalError(err)
 		return
 	}
+	provision.TURNAddresses = r.creds.addresses()
 	r.mu.Lock()
 	r.provision = provision
 	r.mu.Unlock()
@@ -499,6 +601,7 @@ func VBridgeWGAttachCSQTT(tunnelHandle C.int32_t, tunFd C.int32_t) C.int32_t {
 	log.Printf("VBridgeWGAttachCSQTT: tunnel %d attach start tunFd=%d", id, int32(tunFd))
 	if err := entry.csqtt.AttachTUN(int32(tunFd)); err != nil {
 		log.Printf("VBridgeWGAttachCSQTT: tunnel %d: %v", id, err)
+		entry.csqtt.setFatalError(err)
 		return -2
 	}
 	log.Printf("VBridgeWGAttachCSQTT: tunnel %d TUN attached", id)

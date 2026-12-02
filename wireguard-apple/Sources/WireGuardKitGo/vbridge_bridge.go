@@ -144,6 +144,15 @@ func decodeWrapKey(useWrap bool, hexStr string) ([]byte, error) {
 	return key, nil
 }
 
+// Carried in NetworkExtension preferences, including on installations without
+// an App Group. Keep all relay addresses returned by the pre-bootstrap probe.
+type seededTURNConfig struct {
+	Address   string   `json:"address"`
+	Addresses []string `json:"addresses,omitempty"`
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
+}
+
 // ProxyConfig is the JSON config passed from Swift.
 type ProxyConfig struct {
 	VKLink     string `json:"vk_link"`
@@ -187,11 +196,7 @@ type ProxyConfig struct {
 	// first DTLS+TURN session establishes immediately, without any
 	// VK API call (no captcha risk in the .connecting window where
 	// the main app would be unable to display a WebView).
-	SeededTURN *struct {
-		Address  string `json:"address"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	} `json:"seeded_turn,omitempty"`
+	SeededTURN *seededTURNConfig `json:"seeded_turn,omitempty"`
 
 	// ForceLegacyCaptcha, when true, makes GetVKCreds skip the captcha-free VK
 	// Calls path so the legacy captchaNotRobot.* solver runs — for on-device
@@ -375,6 +380,9 @@ func VBridgeWGStartVKBootstrap(proxyConfigJSON *C.char) C.int32_t {
 
 	if pcfg.UseCSQTT {
 		runtime, err := newCSQTTRuntime(pcfg)
+		csqttStartError.Lock()
+		csqttStartError.err = err
+		csqttStartError.Unlock()
 		if err != nil {
 			log.Printf("VBridgeWGStartVKBootstrap: invalid CSQTT config: %v", err)
 			return -1
@@ -402,9 +410,10 @@ func VBridgeWGStartVKBootstrap(proxyConfigJSON *C.char) C.int32_t {
 	var seededTURN *proxy.TURNCreds
 	if pcfg.SeededTURN != nil && pcfg.SeededTURN.Address != "" {
 		seededTURN = &proxy.TURNCreds{
-			Username: pcfg.SeededTURN.Username,
-			Password: pcfg.SeededTURN.Password,
-			Address:  pcfg.SeededTURN.Address,
+			Username:  pcfg.SeededTURN.Username,
+			Password:  pcfg.SeededTURN.Password,
+			Address:   pcfg.SeededTURN.Address,
+			Addresses: pcfg.SeededTURN.Addresses,
 		}
 		log.Printf("VBridgeWGStartVKBootstrap: using pre-fetched TURN creds (addr=%s)", seededTURN.Address)
 	}
@@ -1073,6 +1082,7 @@ func VBridgeWGProbeVKCreds(linkID, vkHostIPsJSON, savedSID, savedKey, savedToken
 	} else {
 		resp["status"] = "ok"
 		resp["turn_address"] = creds.Address
+		resp["turn_addresses"] = creds.Addresses
 		resp["turn_username"] = creds.Username
 		resp["turn_password"] = creds.Password
 	}

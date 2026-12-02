@@ -72,9 +72,10 @@ type tunnelStartConfiguration struct {
 }
 
 type seededTURN struct {
-	Address  string `json:"address"`
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Addresses []string `json:"addresses,omitempty"`
+	Address   string   `json:"address"`
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
 }
 
 type activeTunnel struct {
@@ -587,12 +588,9 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 		DeviceID:          cfg.CSQTTDeviceID,
 	}
 	if cfg.SeededTURN != nil && strings.TrimSpace(cfg.SeededTURN.Address) != "" {
-		pcfg.SeededTURN = &struct {
-			Address  string `json:"address"`
-			Username string `json:"username"`
-			Password string `json:"password"`
-		}{
-			Address: cfg.SeededTURN.Address, Username: cfg.SeededTURN.Username, Password: cfg.SeededTURN.Password,
+		pcfg.SeededTURN = &seededTURNConfig{
+			Address: cfg.SeededTURN.Address, Addresses: cfg.SeededTURN.Addresses,
+			Username: cfg.SeededTURN.Username, Password: cfg.SeededTURN.Password,
 		}
 	}
 
@@ -685,9 +683,10 @@ func newProxy(cfg tunnelStartConfiguration) (*proxy.Proxy, error) {
 	var seeded *proxy.TURNCreds
 	if cfg.SeededTURN != nil && cfg.SeededTURN.Address != "" {
 		seeded = &proxy.TURNCreds{
-			Address:  cfg.SeededTURN.Address,
-			Username: cfg.SeededTURN.Username,
-			Password: cfg.SeededTURN.Password,
+			Address:   cfg.SeededTURN.Address,
+			Addresses: cfg.SeededTURN.Addresses,
+			Username:  cfg.SeededTURN.Username,
+			Password:  cfg.SeededTURN.Password,
 		}
 	}
 
@@ -719,9 +718,10 @@ func newSRTPProxy(cfg tunnelStartConfiguration) (*proxy.Proxy, error) {
 	var seeded *proxy.TURNCreds
 	if cfg.SeededTURN != nil && strings.TrimSpace(cfg.SeededTURN.Address) != "" {
 		seeded = &proxy.TURNCreds{
-			Address:  cfg.SeededTURN.Address,
-			Username: cfg.SeededTURN.Username,
-			Password: cfg.SeededTURN.Password,
+			Address:   cfg.SeededTURN.Address,
+			Addresses: cfg.SeededTURN.Addresses,
+			Username:  cfg.SeededTURN.Username,
+			Password:  cfg.SeededTURN.Password,
 		}
 	}
 	wrapKey, err := decodeWrapKey(cfg.TransportMode == "srtpCommunity", cfg.WrapKeyHex)

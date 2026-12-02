@@ -30,6 +30,7 @@ extern void VBridgeWGTurnOff(int32_t handle);
 extern char *VBridgeWGGetConfig(int32_t handle);
 extern char *VBridgeWGWaitWrapAProvision(int32_t handle, int32_t timeoutMs);
 extern char *VBridgeWGWaitCSQTTProvision(int32_t handle, int32_t timeoutMs);
+extern char *VBridgeWGGetCSQTTError(int32_t handle);
 extern int32_t VBridgeWGAttachCSQTT(int32_t handle, int32_t tun_fd);
 extern void VBridgeWGSetLogger(vbridge_logger_fn_t logger_fn);
 extern void VBridgeWGPause(int32_t handle);
