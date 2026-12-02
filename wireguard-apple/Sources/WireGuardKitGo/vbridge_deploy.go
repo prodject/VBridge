@@ -22,77 +22,78 @@ import (
 )
 
 type deployRequest struct {
-	DeployKind       string `json:"deployKind"`
-	Action           string `json:"action"`
-	Host             string `json:"host"`
-	User             string `json:"user"`
-	Password         string `json:"password"`
-	Port             int    `json:"port"`
-	DeployScript     string `json:"deployScriptPath"`
-	ServerBinary     string `json:"serverBinaryPath"`
-	MainPassword     string `json:"mainPassword"`
-	CSQTTTunnelPassword string `json:"csqttTunnelPassword"`
-	CSQTTWebUser     string `json:"csqttWebUser"`
-	CSQTTWebPassword string `json:"csqttWebPassword"`
-	AdminID          string `json:"adminId"`
-	BotToken         string `json:"botToken"`
-	DTLSPort         int    `json:"dtlsPort"`
-	WGPort           int    `json:"wgPort"`
-	DNS1             string `json:"dns1"`
-	DNS2             string `json:"dns2"`
-	MaxPasswords     int    `json:"maxPasswords"`
-	MaxWorkersPerAccess int `json:"maxWorkersPerAccess"`
-	MaxHandshakes    int    `json:"maxHandshakes"`
-	HandshakeRate    int    `json:"handshakeRate"`
-	MaxClientMbps    int    `json:"maxClientMbps"`
-	WDTTExistingTunEnabled bool `json:"wdttExistingTunEnabled"`
-	WDTTExistingTunName string `json:"wdttExistingTunName"`
-	StateArchiveBase64 string `json:"stateArchiveBase64"`
+	CSQTTBinarySHA256      string `json:"-"`
+	DeployKind             string `json:"deployKind"`
+	Action                 string `json:"action"`
+	Host                   string `json:"host"`
+	User                   string `json:"user"`
+	Password               string `json:"password"`
+	Port                   int    `json:"port"`
+	DeployScript           string `json:"deployScriptPath"`
+	ServerBinary           string `json:"serverBinaryPath"`
+	MainPassword           string `json:"mainPassword"`
+	CSQTTTunnelPassword    string `json:"csqttTunnelPassword"`
+	CSQTTWebUser           string `json:"csqttWebUser"`
+	CSQTTWebPassword       string `json:"csqttWebPassword"`
+	AdminID                string `json:"adminId"`
+	BotToken               string `json:"botToken"`
+	DTLSPort               int    `json:"dtlsPort"`
+	WGPort                 int    `json:"wgPort"`
+	DNS1                   string `json:"dns1"`
+	DNS2                   string `json:"dns2"`
+	MaxPasswords           int    `json:"maxPasswords"`
+	MaxWorkersPerAccess    int    `json:"maxWorkersPerAccess"`
+	MaxHandshakes          int    `json:"maxHandshakes"`
+	HandshakeRate          int    `json:"handshakeRate"`
+	MaxClientMbps          int    `json:"maxClientMbps"`
+	WDTTExistingTunEnabled bool   `json:"wdttExistingTunEnabled"`
+	WDTTExistingTunName    string `json:"wdttExistingTunName"`
+	StateArchiveBase64     string `json:"stateArchiveBase64"`
 }
 
 type deployResponse struct {
-	OK             bool   `json:"ok"`
-	Status         string `json:"status"`
-	Message        string `json:"message"`
-	Output         string `json:"output"`
-	ServerConnected bool   `json:"serverConnected"`
-	WDTTInstalled  bool   `json:"wdttInstalled"`
-	ReadyToConnect bool   `json:"readyToConnect"`
-	DetectedDeployKind string `json:"detectedDeployKind,omitempty"`
-	ServerVersion  string `json:"serverVersion,omitempty"`
-	DTLSPort       int    `json:"dtlsPort,omitempty"`
-	WGPort         int    `json:"wgPort,omitempty"`
-	DNS1           string `json:"dns1,omitempty"`
-	DNS2           string `json:"dns2,omitempty"`
-	MainPassword   string `json:"mainPassword,omitempty"`
+	OK                  bool   `json:"ok"`
+	Status              string `json:"status"`
+	Message             string `json:"message"`
+	Output              string `json:"output"`
+	ServerConnected     bool   `json:"serverConnected"`
+	WDTTInstalled       bool   `json:"wdttInstalled"`
+	ReadyToConnect      bool   `json:"readyToConnect"`
+	DetectedDeployKind  string `json:"detectedDeployKind,omitempty"`
+	ServerVersion       string `json:"serverVersion,omitempty"`
+	DTLSPort            int    `json:"dtlsPort,omitempty"`
+	WGPort              int    `json:"wgPort,omitempty"`
+	DNS1                string `json:"dns1,omitempty"`
+	DNS2                string `json:"dns2,omitempty"`
+	MainPassword        string `json:"mainPassword,omitempty"`
 	CSQTTTunnelPassword string `json:"csqttTunnelPassword,omitempty"`
-	CSQTTWebUser   string `json:"csqttWebUser,omitempty"`
-	CSQTTWebPassword string `json:"csqttWebPassword,omitempty"`
-	AdminID        string `json:"adminId,omitempty"`
-	BotToken       string `json:"botToken,omitempty"`
+	CSQTTWebUser        string `json:"csqttWebUser,omitempty"`
+	CSQTTWebPassword    string `json:"csqttWebPassword,omitempty"`
+	AdminID             string `json:"adminId,omitempty"`
+	BotToken            string `json:"botToken,omitempty"`
 }
 
 type deployStatusChecks struct {
-	ServerConnected bool
-	WDTTInstalled  bool
-	ReadyToConnect bool
-	DetectedDeployKind string
-	ServerVersion  string
-	DTLSPort       int
-	WGPort         int
-	DNS1           string
-	DNS2           string
-	MainPassword   string
+	ServerConnected     bool
+	WDTTInstalled       bool
+	ReadyToConnect      bool
+	DetectedDeployKind  string
+	ServerVersion       string
+	DTLSPort            int
+	WGPort              int
+	DNS1                string
+	DNS2                string
+	MainPassword        string
 	CSQTTTunnelPassword string
-	CSQTTWebUser   string
-	CSQTTWebPassword string
-	AdminID        string
-	BotToken       string
-	MaxPasswords   int
+	CSQTTWebUser        string
+	CSQTTWebPassword    string
+	AdminID             string
+	BotToken            string
+	MaxPasswords        int
 	MaxWorkersPerAccess int
-	MaxHandshakes  int
-	HandshakeRate  int
-	MaxClientMbps  int
+	MaxHandshakes       int
+	HandshakeRate       int
+	MaxClientMbps       int
 }
 
 type deployStateArchive struct {
@@ -168,11 +169,24 @@ func runDeploy(req deployRequest) deployResponse {
 		return deployResponse{OK: false, Status: "error", Message: err.Error()}
 	}
 
+	if req.isCSQTT() && (req.Action == "install" || req.Action == "update_preserve") {
+		hash, err := verifyCSQTTServerAsset(req.ServerBinary)
+		if err != nil {
+			return deployResponse{OK: false, Status: "error", Message: err.Error()}
+		}
+		req.CSQTTBinarySHA256 = hash
+	}
+
 	client, err := dialDeploySSH(req)
 	if err != nil {
 		return deployResponse{OK: false, Status: "error", Message: "SSH connect failed: " + err.Error()}
 	}
 	defer client.Close()
+	if req.isCSQTT() && (req.Action == "install" || req.Action == "update_preserve") {
+		defer func() {
+			_, _ = runSSHCommand(client, "rm -f /tmp/vbridge-csqtt-config.json /tmp/csqtt", 10*time.Second)
+		}()
+	}
 
 	deployLabel := req.deployLabel()
 
@@ -197,7 +211,7 @@ func runDeploy(req deployRequest) deployResponse {
 			return deployResponse{OK: true, Status: "success", Message: deployLabel + " status checked", Output: output.String(), ServerConnected: checks.ServerConnected, WDTTInstalled: checks.WDTTInstalled, ReadyToConnect: checks.ReadyToConnect, DetectedDeployKind: checks.DetectedDeployKind, ServerVersion: checks.ServerVersion, DTLSPort: checks.DTLSPort, WGPort: checks.WGPort}
 		}
 		if req.isCSQTT() {
-			checks, text := checkCSQTTStatus(client)
+			checks, text := checkCSQTTStatus(client, req.Password)
 			detectedKind := "csqtt"
 			if !checks.WDTTInstalled {
 				wdttChecks, wdttText := checkDeployStatus(client)
@@ -210,38 +224,39 @@ func runDeploy(req deployRequest) deployResponse {
 			}
 			appendOutput(req.Action, text)
 			return deployResponse{
-				OK:              true,
-				Status:          "success",
-				Message:         deployLabel + " status checked",
-				Output:          output.String(),
-				ServerConnected: checks.ServerConnected,
-				WDTTInstalled:   checks.WDTTInstalled,
-				ReadyToConnect:  checks.ReadyToConnect,
+				OK:                 true,
+				Status:             "success",
+				Message:            deployLabel + " status checked",
+				Output:             output.String(),
+				ServerConnected:    checks.ServerConnected,
+				WDTTInstalled:      checks.WDTTInstalled,
+				ReadyToConnect:     checks.ReadyToConnect,
 				DetectedDeployKind: detectedKind,
-				ServerVersion:   checks.ServerVersion,
-				DTLSPort:        checks.DTLSPort,
-				WGPort:          checks.WGPort,
+				ServerVersion:      checks.ServerVersion,
+				DNS1:               checks.DNS1, DNS2: checks.DNS2,
+				DTLSPort: checks.DTLSPort,
+				WGPort:   checks.WGPort,
 			}
 		}
 		checks, text := checkDeployStatus(client)
 		appendOutput(req.Action, text)
 		return deployResponse{
-			OK:              true,
-			Status:          "success",
-			Message:         deployLabel + " status checked",
-			Output:          output.String(),
-			ServerConnected: checks.ServerConnected,
-			WDTTInstalled:  checks.WDTTInstalled,
-			ReadyToConnect: checks.ReadyToConnect,
+			OK:                 true,
+			Status:             "success",
+			Message:            deployLabel + " status checked",
+			Output:             output.String(),
+			ServerConnected:    checks.ServerConnected,
+			WDTTInstalled:      checks.WDTTInstalled,
+			ReadyToConnect:     checks.ReadyToConnect,
 			DetectedDeployKind: checks.DetectedDeployKind,
-			ServerVersion:  checks.ServerVersion,
-			DTLSPort:       checks.DTLSPort,
-			WGPort:         checks.WGPort,
-			DNS1:           checks.DNS1,
-			DNS2:           checks.DNS2,
-			MainPassword:   checks.MainPassword,
-			AdminID:        checks.AdminID,
-			BotToken:       checks.BotToken,
+			ServerVersion:      checks.ServerVersion,
+			DTLSPort:           checks.DTLSPort,
+			WGPort:             checks.WGPort,
+			DNS1:               checks.DNS1,
+			DNS2:               checks.DNS2,
+			MainPassword:       checks.MainPassword,
+			AdminID:            checks.AdminID,
+			BotToken:           checks.BotToken,
 		}
 	}
 
@@ -281,7 +296,7 @@ func runDeploy(req deployRequest) deployResponse {
 			return deployResponse{OK: true, Status: "success", Message: deployLabel + " logs exported", Output: output.String(), ServerConnected: true, WDTTInstalled: checks.WDTTInstalled, ReadyToConnect: checks.ReadyToConnect, DetectedDeployKind: checks.DetectedDeployKind, DTLSPort: checks.DTLSPort, WGPort: checks.WGPort}
 		}
 		if req.isCSQTT() {
-			checks, text := checkCSQTTStatus(client)
+			checks, text := checkCSQTTStatus(client, req.Password)
 			appendOutput("status", text)
 
 			logText, commandErr := runSSHCommand(
@@ -292,29 +307,29 @@ func runDeploy(req deployRequest) deployResponse {
 			appendOutput("export logs", logText)
 			if commandErr != nil {
 				return deployResponse{
-					OK:              false,
-					Status:          "error",
-					Message:         "server log export failed: " + commandErr.Error(),
-					Output:          output.String(),
-					ServerConnected: true,
-					WDTTInstalled:   checks.WDTTInstalled,
-					ReadyToConnect:  checks.ReadyToConnect,
+					OK:                 false,
+					Status:             "error",
+					Message:            "server log export failed: " + commandErr.Error(),
+					Output:             output.String(),
+					ServerConnected:    true,
+					WDTTInstalled:      checks.WDTTInstalled,
+					ReadyToConnect:     checks.ReadyToConnect,
 					DetectedDeployKind: checks.DetectedDeployKind,
-					DTLSPort:        checks.DTLSPort,
-					WGPort:          checks.WGPort,
+					DTLSPort:           checks.DTLSPort,
+					WGPort:             checks.WGPort,
 				}
 			}
 			return deployResponse{
-				OK:              true,
-				Status:          "success",
-				Message:         deployLabel + " logs exported",
-				Output:          output.String(),
-				ServerConnected: true,
-				WDTTInstalled:   checks.WDTTInstalled,
-				ReadyToConnect:  checks.ReadyToConnect,
+				OK:                 true,
+				Status:             "success",
+				Message:            deployLabel + " logs exported",
+				Output:             output.String(),
+				ServerConnected:    true,
+				WDTTInstalled:      checks.WDTTInstalled,
+				ReadyToConnect:     checks.ReadyToConnect,
 				DetectedDeployKind: checks.DetectedDeployKind,
-				DTLSPort:        checks.DTLSPort,
-				WGPort:          checks.WGPort,
+				DTLSPort:           checks.DTLSPort,
+				WGPort:             checks.WGPort,
 			}
 		}
 		checks, text := checkDeployStatus(client)
@@ -371,43 +386,43 @@ func runDeploy(req deployRequest) deployResponse {
 
 		state, commandErr := exportDeployState(client, req.Password)
 		if commandErr != nil {
-				return deployResponse{
-					OK:              false,
-					Status:          "error",
-					Message:         "server state export failed: " + commandErr.Error(),
-					Output:          output.String(),
-					ServerConnected: true,
-					WDTTInstalled:   checks.WDTTInstalled,
-					ReadyToConnect:  checks.ReadyToConnect,
-					DetectedDeployKind: checks.DetectedDeployKind,
-					DTLSPort:        checks.DTLSPort,
-				WGPort:          checks.WGPort,
-				DNS1:            checks.DNS1,
-				DNS2:            checks.DNS2,
-				MainPassword:    checks.MainPassword,
-				AdminID:         checks.AdminID,
-				BotToken:        checks.BotToken,
+			return deployResponse{
+				OK:                 false,
+				Status:             "error",
+				Message:            "server state export failed: " + commandErr.Error(),
+				Output:             output.String(),
+				ServerConnected:    true,
+				WDTTInstalled:      checks.WDTTInstalled,
+				ReadyToConnect:     checks.ReadyToConnect,
+				DetectedDeployKind: checks.DetectedDeployKind,
+				DTLSPort:           checks.DTLSPort,
+				WGPort:             checks.WGPort,
+				DNS1:               checks.DNS1,
+				DNS2:               checks.DNS2,
+				MainPassword:       checks.MainPassword,
+				AdminID:            checks.AdminID,
+				BotToken:           checks.BotToken,
 			}
 		}
 
 		appendOutput("export state", "Server state archive prepared.")
 		appendOutput("state archive", state)
 		return deployResponse{
-			OK:              true,
-			Status:          "success",
-			Message:         "Server state exported",
-			Output:          output.String(),
-			ServerConnected: true,
-			WDTTInstalled:   checks.WDTTInstalled,
-			ReadyToConnect:  checks.ReadyToConnect,
+			OK:                 true,
+			Status:             "success",
+			Message:            "Server state exported",
+			Output:             output.String(),
+			ServerConnected:    true,
+			WDTTInstalled:      checks.WDTTInstalled,
+			ReadyToConnect:     checks.ReadyToConnect,
 			DetectedDeployKind: checks.DetectedDeployKind,
-			DTLSPort:        checks.DTLSPort,
-			WGPort:          checks.WGPort,
-			DNS1:            checks.DNS1,
-			DNS2:            checks.DNS2,
-			MainPassword:    checks.MainPassword,
-			AdminID:         checks.AdminID,
-			BotToken:        checks.BotToken,
+			DTLSPort:           checks.DTLSPort,
+			WGPort:             checks.WGPort,
+			DNS1:               checks.DNS1,
+			DNS2:               checks.DNS2,
+			MainPassword:       checks.MainPassword,
+			AdminID:            checks.AdminID,
+			BotToken:           checks.BotToken,
 		}
 	}
 
@@ -421,13 +436,13 @@ func runDeploy(req deployRequest) deployResponse {
 		archiveText, decodeErr := decodeStateArchive(req.StateArchiveBase64)
 		if decodeErr != nil {
 			return deployResponse{
-				OK:              false,
-				Status:          "error",
-				Message:         "invalid server state archive: " + decodeErr.Error(),
-				Output:          output.String(),
-				ServerConnected: true,
-				WDTTInstalled:   checks.WDTTInstalled,
-				ReadyToConnect:  checks.ReadyToConnect,
+				OK:                 false,
+				Status:             "error",
+				Message:            "invalid server state archive: " + decodeErr.Error(),
+				Output:             output.String(),
+				ServerConnected:    true,
+				WDTTInstalled:      checks.WDTTInstalled,
+				ReadyToConnect:     checks.ReadyToConnect,
 				DetectedDeployKind: checks.DetectedDeployKind,
 			}
 		}
@@ -453,40 +468,40 @@ func runDeploy(req deployRequest) deployResponse {
 		appendOutput("status", checkText)
 		if commandErr != nil {
 			return deployResponse{
-				OK:              false,
-				Status:          "error",
-				Message:         "server state import failed: " + commandErr.Error(),
-				Output:          output.String(),
-				ServerConnected: true,
-				WDTTInstalled:   checks.WDTTInstalled,
-				ReadyToConnect:  checks.ReadyToConnect,
+				OK:                 false,
+				Status:             "error",
+				Message:            "server state import failed: " + commandErr.Error(),
+				Output:             output.String(),
+				ServerConnected:    true,
+				WDTTInstalled:      checks.WDTTInstalled,
+				ReadyToConnect:     checks.ReadyToConnect,
 				DetectedDeployKind: checks.DetectedDeployKind,
-				DTLSPort:        checks.DTLSPort,
-				WGPort:          checks.WGPort,
-				DNS1:            checks.DNS1,
-				DNS2:            checks.DNS2,
-				MainPassword:    checks.MainPassword,
-				AdminID:         checks.AdminID,
-				BotToken:        checks.BotToken,
+				DTLSPort:           checks.DTLSPort,
+				WGPort:             checks.WGPort,
+				DNS1:               checks.DNS1,
+				DNS2:               checks.DNS2,
+				MainPassword:       checks.MainPassword,
+				AdminID:            checks.AdminID,
+				BotToken:           checks.BotToken,
 			}
 		}
 
 		return deployResponse{
-			OK:              true,
-			Status:          "success",
-			Message:         "Server state imported",
-			Output:          output.String(),
-			ServerConnected: true,
-			WDTTInstalled:   checks.WDTTInstalled,
-			ReadyToConnect:  checks.ReadyToConnect,
+			OK:                 true,
+			Status:             "success",
+			Message:            "Server state imported",
+			Output:             output.String(),
+			ServerConnected:    true,
+			WDTTInstalled:      checks.WDTTInstalled,
+			ReadyToConnect:     checks.ReadyToConnect,
 			DetectedDeployKind: checks.DetectedDeployKind,
-			DTLSPort:        checks.DTLSPort,
-			WGPort:          checks.WGPort,
-			DNS1:            checks.DNS1,
-			DNS2:            checks.DNS2,
-			MainPassword:    checks.MainPassword,
-			AdminID:         checks.AdminID,
-			BotToken:        checks.BotToken,
+			DTLSPort:           checks.DTLSPort,
+			WGPort:             checks.WGPort,
+			DNS1:               checks.DNS1,
+			DNS2:               checks.DNS2,
+			MainPassword:       checks.MainPassword,
+			AdminID:            checks.AdminID,
+			BotToken:           checks.BotToken,
 		}
 	}
 
@@ -506,7 +521,7 @@ func runDeploy(req deployRequest) deployResponse {
 			return deployResponse{
 				OK: false, Status: "error",
 				Message: "device cleanup failed: " + commandErr.Error(),
-				Output: output.String(), ServerConnected: true,
+				Output:  output.String(), ServerConnected: true,
 				WDTTInstalled: checks.WDTTInstalled, ReadyToConnect: checks.ReadyToConnect, DetectedDeployKind: checks.DetectedDeployKind,
 			}
 		}
@@ -530,6 +545,16 @@ func runDeploy(req deployRequest) deployResponse {
 			Message:         "deploy script upload failed: " + err.Error(),
 			Output:          output.String(),
 			ServerConnected: true,
+		}
+	}
+
+	if req.isCSQTT() && (req.Action == "install" || req.Action == "update_preserve") {
+		config, err := csqttDeployConfig(req)
+		if err != nil {
+			return deployResponse{OK: false, Status: "error", Message: err.Error()}
+		}
+		if err := uploadDeployContent(client, config, "/tmp/vbridge-csqtt-config.json", 0o600); err != nil {
+			return deployResponse{OK: false, Status: "error", Message: "CSQTT config upload failed: " + err.Error()}
 		}
 	}
 
@@ -568,7 +593,7 @@ func runDeploy(req deployRequest) deployResponse {
 	var checks deployStatusChecks
 	var checkText string
 	if req.isCSQTT() {
-		checks, checkText = checkCSQTTStatus(client)
+		checks, checkText = checkCSQTTStatus(client, req.Password)
 	} else if req.isSRTP() {
 		checks, checkText = checkSRTPStatus(client)
 	} else {
@@ -577,60 +602,67 @@ func runDeploy(req deployRequest) deployResponse {
 	appendOutput("status", checkText)
 	if err != nil {
 		return deployResponse{
-			OK:              false,
-			Status:          "error",
-			Message:         "remote deploy failed: " + err.Error(),
-			Output:          output.String(),
-			ServerConnected: checks.ServerConnected,
-			WDTTInstalled:  checks.WDTTInstalled,
-			ReadyToConnect: checks.ReadyToConnect,
+			OK:                 false,
+			Status:             "error",
+			Message:            "remote deploy failed: " + err.Error(),
+			Output:             output.String(),
+			ServerConnected:    checks.ServerConnected,
+			WDTTInstalled:      checks.WDTTInstalled,
+			ReadyToConnect:     checks.ReadyToConnect,
 			DetectedDeployKind: checks.DetectedDeployKind,
-			DTLSPort:       checks.DTLSPort,
-			WGPort:         checks.WGPort,
-			DNS1:           checks.DNS1,
-			DNS2:           checks.DNS2,
-			MainPassword:   checks.MainPassword,
-			AdminID:        checks.AdminID,
-			BotToken:       checks.BotToken,
+			ServerVersion:      checks.ServerVersion,
+			DTLSPort:           checks.DTLSPort,
+			WGPort:             checks.WGPort,
+			DNS1:               checks.DNS1,
+			DNS2:               checks.DNS2,
+			MainPassword:       checks.MainPassword,
+			AdminID:            checks.AdminID,
+			BotToken:           checks.BotToken,
 		}
 	}
 
 	if strings.Contains(text, "error:") || strings.Contains(text, "[✗]") {
 		return deployResponse{
-			OK:              false,
-			Status:          "error",
-			Message:         "remote deploy reported an error",
-			Output:          output.String(),
-			ServerConnected: checks.ServerConnected,
-			WDTTInstalled:  checks.WDTTInstalled,
-			ReadyToConnect: checks.ReadyToConnect,
+			OK:                 false,
+			Status:             "error",
+			Message:            "remote deploy reported an error",
+			Output:             output.String(),
+			ServerConnected:    checks.ServerConnected,
+			WDTTInstalled:      checks.WDTTInstalled,
+			ReadyToConnect:     checks.ReadyToConnect,
 			DetectedDeployKind: checks.DetectedDeployKind,
-			DTLSPort:       checks.DTLSPort,
-			WGPort:         checks.WGPort,
-			DNS1:           checks.DNS1,
-			DNS2:           checks.DNS2,
-			MainPassword:   checks.MainPassword,
-			AdminID:        checks.AdminID,
-			BotToken:       checks.BotToken,
+			ServerVersion:      checks.ServerVersion,
+			DTLSPort:           checks.DTLSPort,
+			WGPort:             checks.WGPort,
+			DNS1:               checks.DNS1,
+			DNS2:               checks.DNS2,
+			MainPassword:       checks.MainPassword,
+			AdminID:            checks.AdminID,
+			BotToken:           checks.BotToken,
 		}
 	}
 
+	if req.isCSQTT() && req.Action != "uninstall" && !checks.ReadyToConnect {
+		return deployResponse{OK: false, Status: "error", Message: "CSQTT server did not pass post-install version and health checks", Output: output.String(), ServerConnected: checks.ServerConnected, WDTTInstalled: checks.WDTTInstalled, ReadyToConnect: false, DetectedDeployKind: checks.DetectedDeployKind, ServerVersion: checks.ServerVersion}
+	}
+
 	return deployResponse{
-		OK:              true,
-		Status:          "success",
-		Message:         deployLabel + " deploy completed",
-		Output:          output.String(),
-		ServerConnected: checks.ServerConnected,
-		WDTTInstalled:  checks.WDTTInstalled,
-		ReadyToConnect: checks.ReadyToConnect,
+		OK:                 true,
+		Status:             "success",
+		Message:            deployLabel + " deploy completed",
+		Output:             output.String(),
+		ServerConnected:    checks.ServerConnected,
+		WDTTInstalled:      checks.WDTTInstalled,
+		ReadyToConnect:     checks.ReadyToConnect,
 		DetectedDeployKind: checks.DetectedDeployKind,
-		DTLSPort:       checks.DTLSPort,
-		WGPort:         checks.WGPort,
-		DNS1:           checks.DNS1,
-		DNS2:           checks.DNS2,
-		MainPassword:   checks.MainPassword,
-		AdminID:        checks.AdminID,
-		BotToken:       checks.BotToken,
+		ServerVersion:      checks.ServerVersion,
+		DTLSPort:           checks.DTLSPort,
+		WGPort:             checks.WGPort,
+		DNS1:               checks.DNS1,
+		DNS2:               checks.DNS2,
+		MainPassword:       checks.MainPassword,
+		AdminID:            checks.AdminID,
+		BotToken:           checks.BotToken,
 	}
 }
 
@@ -680,6 +712,13 @@ func (r *deployRequest) normalize() {
 	}
 	r.DNS1 = strings.TrimSpace(r.DNS1)
 	r.DNS2 = strings.TrimSpace(r.DNS2)
+	r.CSQTTTunnelPassword = strings.TrimSpace(r.CSQTTTunnelPassword)
+	r.CSQTTWebPassword = strings.TrimSpace(r.CSQTTWebPassword)
+	r.CSQTTWebUser = strings.TrimSpace(r.CSQTTWebUser)
+	if r.CSQTTWebUser == "" {
+		r.CSQTTWebUser = "admin"
+	}
+
 }
 
 func (r deployRequest) validate() error {
@@ -727,6 +766,11 @@ func (r deployRequest) validate() error {
 	}
 	if r.DeployKind == "csqtt" && (r.Action == "install" || r.Action == "update_preserve") && strings.TrimSpace(r.CSQTTTunnelPassword) == "" {
 		return errors.New("CSQTT tunnel password is empty")
+	}
+	if r.isCSQTT() && (r.Action == "install" || r.Action == "update_preserve") {
+		if err := validateCSQTTDeploySettings(r); err != nil {
+			return err
+		}
 	}
 	if (r.Action == "install" || r.Action == "update_preserve") && r.ServerBinary == "" {
 		return errors.New("server binary path is empty")
@@ -817,45 +861,17 @@ func (r deployRequest) remoteCommand() string {
 		return fmt.Sprintf("env SRTP_DTLS_PORT=%d SRTP_WG_PORT=%d SRTP_DNS1=%s SRTP_DNS2=%s SRTP_PUBLIC_HOST=%s bash /tmp/vbridge-srtp-deploy.sh %s", r.DTLSPort, r.WGPort, shellQuoteDeploy(r.DNS1), shellQuoteDeploy(r.DNS2), shellQuoteDeploy(r.Host), shellQuoteDeploy(action))
 	}
 	if r.isCSQTT() {
-		webUser := strings.TrimSpace(r.CSQTTWebUser)
-		if webUser == "" {
-			webUser = "admin"
+		action := "install"
+		preserve := "0"
+		if r.Action == "uninstall" {
+			action = "uninstall"
 		}
-		tunnelPass := strings.TrimSpace(r.CSQTTTunnelPassword)
-		webPass := strings.TrimSpace(r.CSQTTWebPassword)
-		switch r.Action {
-		case "uninstall":
-			return fmt.Sprintf(
-				"env CSQTT_PEER_PORT=%d CSQTT_WEB_PORT=%d CSQTT_SSH_PORT=%d CSQTT_PASSWORD=%s CSQTT_WEB_USER=%s CSQTT_WEB_PASS=%s bash /tmp/vbridge-csqtt-deploy.sh uninstall",
-				r.DTLSPort,
-				r.WGPort,
-				r.Port,
-				shellQuoteDeploy(tunnelPass),
-				shellQuoteDeploy(webUser),
-				shellQuoteDeploy(webPass),
-			)
-		case "update_preserve":
-			return fmt.Sprintf(
-				"env CSQTT_PRESERVE_CONFIG=1 CSQTT_PEER_PORT=%d CSQTT_WEB_PORT=%d CSQTT_SSH_PORT=%d CSQTT_PASSWORD=%s CSQTT_WEB_USER=%s CSQTT_WEB_PASS=%s bash /tmp/vbridge-csqtt-deploy.sh install",
-				r.DTLSPort,
-				r.WGPort,
-				r.Port,
-				shellQuoteDeploy(tunnelPass),
-				shellQuoteDeploy(webUser),
-				shellQuoteDeploy(webPass),
-			)
-		default:
-			return fmt.Sprintf(
-				"env CSQTT_PEER_PORT=%d CSQTT_WEB_PORT=%d CSQTT_SSH_PORT=%d CSQTT_PASSWORD=%s CSQTT_WEB_USER=%s CSQTT_WEB_PASS=%s bash /tmp/vbridge-csqtt-deploy.sh install",
-				r.DTLSPort,
-				r.WGPort,
-				r.Port,
-				shellQuoteDeploy(tunnelPass),
-				shellQuoteDeploy(webUser),
-				shellQuoteDeploy(webPass),
-			)
+		if r.Action == "update_preserve" {
+			preserve = "1"
 		}
+		return fmt.Sprintf("env CSQTT_PRESERVE_CONFIG=%s CSQTT_BINARY_SHA256=%s bash /tmp/vbridge-csqtt-deploy.sh %s", preserve, shellQuoteDeploy(r.CSQTTBinarySHA256), action)
 	}
+
 	switch r.Action {
 	case "uninstall":
 		return fmt.Sprintf(

@@ -8,71 +8,81 @@ import (
 )
 
 func exportCSQTTLogsCommand() string {
-	return strings.Join([]string{
-		"set -eu",
-		"compose_cmd() { if docker compose version >/dev/null 2>&1; then docker compose \"$@\"; else docker-compose \"$@\"; fi; }",
-		"echo '===== csqtt container ====='",
-		"docker ps -a --filter name=csqtt-vpn 2>&1 || true",
-		"echo",
-		"echo '===== csqtt compose ====='",
-		"if [ -d /opt/vbridge-csqtt ]; then cd /opt/vbridge-csqtt && compose_cmd ps 2>&1; else echo 'csqtt install dir not found'; fi",
-		"echo",
-		"echo '===== csqtt logs ====='",
-		"if [ -d /opt/vbridge-csqtt ]; then cd /opt/vbridge-csqtt && compose_cmd logs --tail 400 2>&1; else echo 'csqtt install dir not found'; fi",
-		"echo",
-		"echo '===== csqtt install log ====='",
-		"if [ -f /var/log/csqtt-install.log ]; then tail -n 200 /var/log/csqtt-install.log 2>&1; else echo 'csqtt-install.log not found'; fi",
-		"echo",
-		"echo '===== csqtt ports ====='",
-		"ss -lunpt 2>&1 | grep -E '(:46000|:46002|csqtt)' || true",
-	}, "; ")
+	return `systemctl status vbridge-csqtt --no-pager -n 40 2>&1 || true
+journalctl -u vbridge-csqtt --no-pager -b -n 400 2>&1 || true
+if [ -f /var/log/csqtt-install.log ]; then tail -n 200 /var/log/csqtt-install.log; fi
+ss -lunpt 2>&1 | grep -E '(csqtt|vbridge)' || true`
 }
 
-func checkCSQTTStatus(client *ssh.Client) (deployStatusChecks, string) {
-	command := strings.Join([]string{
-		"installed=0",
-		"running=0",
-		"peer_port=46000",
-		"web_port=46002",
-		"[ -x /opt/vbridge-csqtt/csqtt ] && [ -f /opt/vbridge-csqtt/docker-compose.yml ] && installed=1",
-		"if [ -f /opt/vbridge-csqtt/.env ]; then . /opt/vbridge-csqtt/.env; fi",
-		"[ -n \"${CSQTT_PEER_PORT:-}\" ] && peer_port=\"$CSQTT_PEER_PORT\" || true",
-		"[ -n \"${CSQTT_WEB_PORT:-}\" ] && web_port=\"$CSQTT_WEB_PORT\" || true",
-		"docker ps --filter name=csqtt-vpn --filter status=running -q 2>/dev/null | grep -q . && running=1 || true",
-		"printf 'Server connected: yes\\n'",
-		"if [ \"$installed\" = \"1\" ]; then printf 'CSQTT installed: yes\\n'; else printf 'CSQTT installed: no\\n'; fi",
-		"if [ \"$installed\" = \"1\" ] && [ \"$running\" = \"1\" ]; then printf 'Ready to connect: yes\\n'; else printf 'Ready to connect: no\\n'; fi",
-		"printf 'CSQTT_STATUS|installed=%s|running=%s|peer_port=%s|web_port=%s\\n' \"$installed\" \"$running\" \"$peer_port\" \"$web_port\"",
-	}, "; ")
+func csqttStatusCommand() string {
+	return `root=/opt/vbridge-csqtt
+installed=0; running=0; compatible=0; version=unknown; peer=46000; web=46002; dns1=; dns2=
+if [ -x "$root/csqtt" ]; then
+    installed=1
+    version=$(timeout 3 "$root/csqtt" --version 2>/dev/null | awk '{print $NF}')
+fi
+if [ -f "$root/config/deploy.json" ] && command -v python3 >/dev/null 2>&1; then
+    values=$(python3 - "$root/config/deploy.json" <<'PY'
+import json,sys,ipaddress
+c=json.load(open(sys.argv[1]))
+p,w=int(c['peer_port']),int(c['web_port'])
+if not (1<=p<=65535 and 1<=w<=65535): raise SystemExit(1)
+dns=[str(ipaddress.IPv4Address(x)) for x in c['dns'].split(',')]
+print(p,w,*dns)
+PY
+)
+    read -r peer web dns1 dns2 <<VALUES
+$values
+VALUES
+fi
+if [ "$version" = 2.5.0 ] && [ -f "$root/version" ] && grep -Fqx 2.5.0 "$root/version"; then compatible=1; fi
+if systemctl is-active --quiet vbridge-csqtt 2>/dev/null && curl --fail --silent --insecure --max-time 2 "https://127.0.0.1:$web/" >/dev/null; then running=1; fi
+printf 'CSQTT_STATUS|installed=%s|running=%s|compatible=%s|version=%s|peer_port=%s|web_port=%s|dns1=%s|dns2=%s\n' "$installed" "$running" "$compatible" "$version" "$peer" "$web" "$dns1" "$dns2"`
+}
 
-	text, err := runSSHCommand(client, command, 20*time.Second)
+func checkCSQTTStatus(client *ssh.Client, password string) (deployStatusChecks, string) {
+	text, err := runSSHCommand(client, rootDeployCommand(csqttStatusCommand(), password), 20*time.Second)
 	if err != nil {
 		return deployStatusChecks{ServerConnected: true}, text + "\nstatus check failed: " + err.Error()
 	}
+	return parseCSQTTStatus(text), text
+}
 
+func parseCSQTTStatus(text string) deployStatusChecks {
 	checks := deployStatusChecks{ServerConnected: true}
+	var running, compatible bool
 	for _, line := range strings.Split(text, "\n") {
 		if !strings.HasPrefix(line, "CSQTT_STATUS|") {
 			continue
 		}
-		for _, part := range strings.Split(strings.TrimPrefix(line, "CSQTT_STATUS|"), "|") {
-			pair := strings.SplitN(part, "=", 2)
-			if len(pair) != 2 {
+		for _, field := range strings.Split(strings.TrimPrefix(line, "CSQTT_STATUS|"), "|") {
+			key, value, ok := strings.Cut(field, "=")
+			if !ok {
 				continue
 			}
-			switch pair[0] {
+			switch key {
 			case "installed":
-				checks.WDTTInstalled = pair[1] == "1"
+				checks.WDTTInstalled = value == "1"
 			case "running":
-				checks.ReadyToConnect = pair[1] == "1"
+				running = value == "1"
+			case "compatible":
+				compatible = value == "1"
+			case "version":
+				checks.ServerVersion = value
 			case "peer_port":
-				checks.DTLSPort = parseDeployPort(pair[1])
+				checks.DTLSPort = parseDeployPort(value)
 			case "web_port":
-				checks.WGPort = parseDeployPort(pair[1])
+				checks.WGPort = parseDeployPort(value)
+			case "dns1":
+				checks.DNS1 = value
+			case "dns2":
+				checks.DNS2 = value
 			}
 		}
 	}
-
-	checks.ReadyToConnect = checks.WDTTInstalled && checks.ReadyToConnect
-	return checks, text
+	if checks.WDTTInstalled {
+		checks.DetectedDeployKind = "csqtt"
+	}
+	checks.ReadyToConnect = checks.WDTTInstalled && running && compatible && checks.ServerVersion == "2.5.0" && checks.DTLSPort > 0 && checks.WGPort > 0
+	return checks
 }

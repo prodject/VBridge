@@ -11,7 +11,7 @@ enum DeployServerKind: String, Codable, CaseIterable, Identifiable {
     case csqtt
     case srtp
 
-    static let deployOptions: [DeployServerKind] = [.wdttSimple, .wdtt, .wdttPlus, .srtp]
+    static let deployOptions: [DeployServerKind] = [.wdttSimple, .wdtt, .wdttPlus, .csqtt, .srtp]
 
     var id: String { rawValue }
 
@@ -24,7 +24,7 @@ enum DeployServerKind: String, Codable, CaseIterable, Identifiable {
         case .wdttPlus:
             return "WDTT Plus"
         case .csqtt:
-            return "CSQTT"
+            return "CSQTT 2.5"
         case .srtp:
             return "SRTP"
         }

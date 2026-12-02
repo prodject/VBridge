@@ -20,7 +20,7 @@ The project is based on the repositories listed in the **Acknowledgments** secti
 * **Modernized UI:** Refreshed iOS-style layout with glass cards and status-focused connect controls.
 * **CI/CD Release Automation:** GitHub Actions build pipeline with automatic versioning (`3.X`, starting at `3.1`) and release artifact publishing.
 * **Built-In WDTT Server Management:** Deploy, inspect, and manage a WDTT server directly from the app, including client listing, create/edit/delete actions, cleanup actions, runtime limits, reinstall flows, and server state export.
-  Deploy offers **WDTT Simple**, **WDTT**, **WDTT Plus**, and **SRTP**. WDTT Simple uses the [imported simple server](third_party/wdtt-stable/VBRIDGE.md). WDTT restores the implementation used before commit `92c0070`; WDTT and WDTT Plus build from `third_party/wdtt-server`, with separate installers and runtime settings. CSQTT remains supported internally but is hidden from Deploy.
+  Deploy offers **WDTT Simple**, **WDTT**, **WDTT Plus**, **CSQTT 2.5**, and **SRTP**. WDTT Simple uses the [imported simple server](third_party/wdtt-stable/VBRIDGE.md). WDTT restores the implementation used before commit `92c0070`; WDTT and WDTT Plus build from `third_party/wdtt-server`, with separate installers and runtime settings. CSQTT deploy uses the pinned 2.5.0 server for Linux amd64/arm64, with a systemd service on Debian/Ubuntu.
 * **Client Transfer and Share Flows:** Move a WDTT client separately via transfer code, file export/import, quick link, or QR code, with camera-based QR import and compatibility with modern `wdtt://connect?...` links.
   In WDTT client management, **Other Link** offers VK TURN Proxy (`vkturnproxy://import?data=...`, schema v1, SRTP-WRAP-A) and classic WDTT (`wdtt://host:dtls:wg:local:password:hash[,hash]`) exports. Clients can be created without VK calls. For VK TURN Proxy exports, leaving calls empty preserves the receiving app's existing call list; providing calls replaces it. Classic WDTT links require a call URL or hash in the client's Edit settings. Classic links cannot represent IPv6 hosts or passwords containing colons/whitespace; use the VK TURN Proxy option for those. SRTP client management has a **Quick Link** action for VK TURN Proxy's SRTP mode, including the client's WireGuard keys, address, DNS, AllowedIPs and optional PSK; the VK call URL/hash in the Quick Link section is optional and has the same preserve-or-replace behavior. Existing VBridge Copy Profile/Export actions remain available. Formats were checked against [vk-turn-proxy-ios](https://github.com/anton48/vk-turn-proxy-ios/blob/main/VKTurnProxy/VKTurnProxy/BackupManager.swift) and its [link generator](https://github.com/anton48/vk-turn-proxy-ios/blob/main/quick_link.py).
 * **User and Admin Separation:** User-facing VPN connection workflows stay available without server administration, while deploy and server-management tools remain grouped under the admin flow.
@@ -124,6 +124,29 @@ You can use the included `quick_link.py` script to easily generate valid `vbridg
 4. Open VBridge, tap the `+` icon, select **Paste from Clipboard**, and tap **Connect**.
 
 You can also import an Amnezia WireGuard `.conf` file through **Import from File**. During import, the original `Endpoint` is saved as `Peer Address (IP:Port)`, while the stored WireGuard config is rewritten to use `Endpoint = 127.0.0.1:9000`.
+
+## CSQTT 2.5 deployment
+
+In **Deploy → CSQTT 2.5**, enter the server host, SSH login/password and port,
+tunnel password, web-panel login/password, IPv4 DNS and server architecture.
+Default ports are **46000/UDP** for the tunnel and **46002/TCP** for the HTTPS
+panel; both must differ from the SSH port. A non-root SSH account needs sudo.
+The VPS must run Debian/Ubuntu with systemd and support `/dev/net/tun`.
+The server binary is verified locally by ELF architecture, size and SHA-256,
+and checked again on the VPS before stopping an installed server.
+
+**Update With Preserve** retains the installed ports, credentials, DNS and
+client database. It stops the database writer before copying the installation
+to `/var/backups/vbridge-csqtt.*`; a failed startup restores that snapshot.
+**Reinstall** removes the installation and its client database, then installs
+using the current Deploy fields. Status reports the server version and HTTPS
+health; logs include the systemd journal. The service is `vbridge-csqtt` and its
+private state is under `/opt/vbridge-csqtt/config`.
+
+Bundled server binaries are extracted from the upstream
+[CSQTT v2.5.0 release](https://github.com/amurcanov/csqtt/releases/tag/v2.5.0).
+Refresh and verify them with `python3 script/fetch_csqtt_server_assets.py`.
+The upstream server license is included in `TurnBridge/DeployAssets/csqtt-LICENSE`.
 
 ## Split Tunneling
 

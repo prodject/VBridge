@@ -179,6 +179,8 @@ struct DeployView: View {
     @State private var reportedReadyToConnect: Bool?
     @State private var detectedDeployKind: String?
     @State private var currentInstallFlavor: WDTTInstallFlavor?
+    @State private var csqttServerVersion: String?
+
     private let wdttServerArchitectures = ["amd64", "arm64"]
     private let maxPasswordsOptions = [10, 25, 50, 75, 100, 150, 200, 300, 500]
     private let maxWorkersPerAccessOptions = [0, 9, 18, 27, 36, 45, 54, 72, 90, 108]
@@ -239,6 +241,13 @@ struct DeployView: View {
                     DeployStatusRow(title: "Server connected", value: serverConnected, isChecking: isCheckingServerStatus)
                     DeployStatusRow(title: installedStatusTitle, value: displayedInstalledStatus, isChecking: isCheckingServerStatus)
                     DeployStatusRow(title: "Ready to connect", value: displayedReadyToConnectStatus, isChecking: isCheckingServerStatus)
+                    if selectedDeployKind == .csqtt, displayedInstalledStatus == true, let version = csqttServerVersion {
+                        LabeledContent("Server version", value: version)
+                        if version != "2.5.0" {
+                            Text("This server is incompatible. Reinstall CSQTT 2.5 before connecting.")
+                                .font(.caption).foregroundColor(.orange)
+                        }
+                    }
                     if let detectedServerKindTitle {
                         HStack {
                             Text("Detected on server")
@@ -255,7 +264,7 @@ struct DeployView: View {
                 }
             }
 
-            if isWDTTFamily || selectedDeployKind == .srtp {
+            if isWDTTFamily || selectedDeployKind == .srtp || selectedDeployKind == .csqtt {
                 Section(header: Text("DNS")) {
                     TextField("Primary DNS", text: $dns1)
                         .textInputAutocapitalization(.never)
@@ -302,6 +311,12 @@ struct DeployView: View {
 
                 Section(header: Text("Web Panel")) {
                     copyableTextField("CSQTT Web Login", text: $csqttWebUser)
+                    if !csqttDeployFieldsValid {
+                        Text("Use IPv4 DNS addresses and different SSH, Peer and Web ports. Web login is required.")
+                            .font(.caption).foregroundColor(.orange)
+                    }
+                    Text("Update With Preserve keeps the installed ports, credentials, DNS and client database.")
+                        .font(.caption).foregroundColor(.secondary)
 
                     Button {
                         openCSQTTWebPanel()
@@ -608,9 +623,6 @@ struct DeployView: View {
             Text("The app will uninstall \(selectedDeployKind.title) from the server and then install it again using the current Deploy settings.")
         }
         .task {
-            if deployKind == DeployServerKind.csqtt.rawValue {
-                deployKind = DeployServerKind.wdttPlus.rawValue
-            }
             syncVisiblePorts(for: selectedDeployKind)
             await refreshSavedServerStatus()
             consumePendingLaunchActionIfNeeded()
@@ -621,11 +633,6 @@ struct DeployView: View {
                 persistVisiblePorts(for: previousKind)
             }
             syncVisiblePorts(for: kind)
-            if kind == .csqtt {
-                if serverArch != "amd64" {
-                    serverArch = "amd64"
-                }
-            }
 
             clearStatusIndicators()
             Task {
@@ -721,7 +728,7 @@ struct DeployView: View {
     }
 
     private var supportsUpdatePreserve: Bool {
-        isWDTTFamily
+        isWDTTFamily || selectedDeployKind == .csqtt
     }
 
     private var supportsReinstall: Bool {
@@ -737,7 +744,7 @@ struct DeployView: View {
     }
 
     private var serverArchitectures: [String] {
-        selectedDeployKind == .csqtt ? ["amd64"] : wdttServerArchitectures
+        wdttServerArchitectures
     }
 
     private var defaultPrimaryPort: Int {
@@ -812,7 +819,7 @@ struct DeployView: View {
     }
 
     private var canInstall: Bool {
-        canConnect &&
+        canConnect && csqttDeployFieldsValid &&
         isValidPort(effectiveDTLSPort) &&
         isValidPort(effectiveWGPort) &&
         (isWDTTFamily
@@ -820,6 +827,19 @@ struct DeployView: View {
             : selectedDeployKind == .csqtt
                 ? isSecretValueValid(csqttTunnelPassword) && isSecretValueValid(csqttWebPassword)
                 : true)
+    }
+
+    private var csqttDeployFieldsValid: Bool {
+        guard selectedDeployKind == .csqtt else { return true }
+        func validDNS(_ value: String) -> Bool {
+            let parts = value.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".", omittingEmptySubsequences: false)
+            return parts.count == 4 && parts.allSatisfy { part in
+                !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber } && Int(part).map { (0...255).contains($0) } == true
+            }
+        }
+        return effectiveDTLSPort != effectiveWGPort && effectiveDTLSPort != sshPort && effectiveWGPort != sshPort
+            && !csqttWebUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && validDNS(dns1) && (dns2.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || validDNS(dns2))
     }
 
     private var canUpdatePreserve: Bool {
@@ -1209,6 +1229,7 @@ struct DeployView: View {
     }
 
     private func updateStatusIndicators(_ response: DeployResponse) {
+        csqttServerVersion = response.serverVersion
         serverConnected = response.serverConnected
         reportedInstalled = response.wdttInstalled
         reportedReadyToConnect = response.readyToConnect
@@ -1264,6 +1285,7 @@ struct DeployView: View {
     }
 
     private func clearStatusIndicators() {
+        csqttServerVersion = nil
         serverConnected = nil
         reportedInstalled = nil
         reportedReadyToConnect = nil
@@ -1434,7 +1456,11 @@ struct DeployView: View {
         guard selectedDeployKind == .csqtt else { return nil }
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty, isValidPort(effectiveWGPort) else { return nil }
-        return URL(string: "https://\(trimmedHost):\(effectiveWGPort)")
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = trimmedHost
+        components.port = effectiveWGPort
+        return components.url
     }
 
     private func openCSQTTWebPanel() {
