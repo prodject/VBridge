@@ -1,0 +1,37 @@
+name: Extended CSQTT Checks
+
+# Run explicitly when protocol/authentication/network code needs a full check.
+# This workflow never gates or starts a release build.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-csqtt-network:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: wireguard-apple/Sources/WireGuardKitGo/go.sum
+      - name: Test CSQTT imports and VK authorization
+        run: |
+          sh script/test_csqtt_link_import.sh
+          sh script/test_csqtt_authorization.sh
+          python3 script/test_csqtt_admin_models.py
+      - name: Test network ownership and CSQTT protocol
+        working-directory: wireguard-apple/Sources/WireGuardKitGo
+        run: |
+          go test -race ./pkg/netguard ./pkg/csqtt25 ./pkg/proxy
+          go test -race -run '^TestCSQTT' .
+      - name: Test deployment transactions and packaging boundaries
+        run: |
+          python3 -m unittest discover -s script/tests -p "test_csqtt_deploy.py" -v
+          python3 -m unittest discover -s script/tests -p "test_macos_network_safety.py" -v
+      - name: Check standalone helper compilation
+        working-directory: wireguard-apple/Sources/WireGuardKitGo
+        run: go build -tags vbridge_helper -o "$RUNNER_TEMP/vbridge-helper-check" .

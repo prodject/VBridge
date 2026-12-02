@@ -28,11 +28,18 @@ class MacOSNetworkSafetyTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ios-unsigned-ipa-release.yml").read_text()
         self.assertIn('"$UNINSTALLER_ROOT/Library/Application Support/VBridge Uninstall/network-cleanup"', workflow)
 
-    def test_release_builds_require_network_and_protocol_tests(self):
+    def test_release_keeps_only_fast_network_checks(self):
         source = (ROOT / ".github/workflows/ios-unsigned-ipa-release.yml").read_text()
-        self.assertEqual(source.count("needs: [prepare-version, test-simple-backups, test-csqtt-network]"), 2)
+        self.assertEqual(source.count("needs: [prepare-version, test-simple-backups]"), 2)
+        self.assertNotIn("test-csqtt-network", source)
+        self.assertIn("test -race ./pkg/netguard", source)
+        self.assertIn('test_macos_network_safety.py', source)
+        extended = (ROOT / ".github/workflows/csqtt-extended-checks.yml").read_text()
+        self.assertIn("  workflow_dispatch:", extended)
+        self.assertNotIn("  push:", extended)
+        self.assertNotIn("  pull_request:", extended)
         for check in ("sh script/test_csqtt_authorization.sh", "sh script/test_csqtt_link_import.sh", "go test -race ./pkg/netguard ./pkg/csqtt25 ./pkg/proxy", "go build -tags vbridge_helper"):
-            self.assertIn(check, source)
+            self.assertIn(check, extended)
 
     def test_both_csqtt_relay_transports_have_pre_dial_hooks(self):
         source = (GO / "vbridge_csqtt_relay.go").read_text()

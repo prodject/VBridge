@@ -313,9 +313,12 @@ an old utun number that another VPN may have reused. The uninstaller ships a
 matching cleanup binary, including for installations whose old helper did not
 support `--cleanup`, and keeps state if cleanup fails.
 
-The `test-csqtt-network` GitHub Actions job tests journal failure, conflicting
-routes, crash recovery, lost bypasses, teardown ordering, protocol, import,
-VK authorization and deployment. Both release builds depend on that job.
+The existing Ubuntu release check runs only the fast route-ownership tests
+(journal failure, conflicting routes, recovery and teardown) and installer
+boundary checks. It does not allocate an extra macOS runner. Extended protocol,
+import, VK authorization and deployment tests live in the separate **Extended
+CSQTT Checks** workflow (`csqtt-extended-checks.yml`), started manually through
+**Run workflow**. Extended checks do not block release builds.
 The final real-server, sleep/handover and concurrent-VPN checks still require
 a device/VPS; automated mocks do not establish live-network stability.
 Implementation/source comparison: `pkg/netguard/UPSTREAM.md` under
