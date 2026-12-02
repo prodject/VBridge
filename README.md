@@ -309,19 +309,14 @@ Installer scripts do not sweep utun interfaces or reconstruct default routes.
 The helper atomically journals owned changes before mutation, serializes
 sessions with a process lock, and checks route ownership before cleanup.
 Failed undo records remain for retry. Crash recovery never deletes routes by
-an old utun number that another VPN may have reused. The uninstaller ships a
-matching cleanup binary, including for installations whose old helper did not
-support `--cleanup`, and keeps state if cleanup fails.
+an old utun number that another VPN may have reused. The uninstaller uses the
+current helper's cleanup mode and keeps state if cleanup fails. Older helpers
+without that interface require an update before their recorded state can be
+cleaned safely.
 
-The existing Ubuntu release check runs only the fast route-ownership tests
-(journal failure, conflicting routes, recovery and teardown) and installer
-boundary checks. It does not allocate an extra macOS runner. Extended protocol,
-import, VK authorization and deployment tests live in the separate **Extended
-CSQTT Checks** workflow (`csqtt-extended-checks.yml`), started manually through
-**Run workflow**. Extended checks do not block release builds.
-The release workflow builds and publishes the IPA first; macOS starts only
-after that job succeeds, then attaches its DMG to the existing release without
-polling for the IPA or occupying a runner while the iOS job is queued.
+The release workflow is restored to the version from commit `35664e8`.
+Additional CSQTT/network checks are available through the scripts under
+`script/` and Go tests under `pkg/netguard`; they do not add release jobs.
 The final real-server, sleep/handover and concurrent-VPN checks still require
 a device/VPS; automated mocks do not establish live-network stability.
 Implementation/source comparison: `pkg/netguard/UPSTREAM.md` under

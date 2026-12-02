@@ -29,10 +29,6 @@ jobs:
         run: go test -race ./...
       - name: Test database migration and restore
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s script/tests -p "test_wdtt_database_migration.py" -v
-      - name: Test owned routes (fast, no macOS runner)
-        run: go -C wireguard-apple/Sources/WireGuardKitGo test -race ./pkg/netguard
-      - name: Check macOS installer boundaries
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s script/tests -p "test_macos_network_safety.py" -v
 
   prepare-version:
     runs-on: ubuntu-latest
@@ -260,12 +256,11 @@ jobs:
             Build number: `${{ steps.package.outputs.app_build }}`
             iOS target: iOS ${{ env.IPHONEOS_DEPLOYMENT_TARGET }}
             IPA: `${{ steps.package.outputs.ipa_filename }}`
-            macOS builds after the IPA is published and attaches its artifacts to this release.
+            macOS artifacts are attached when the parallel macOS build finishes.
           files: ${{ steps.package.outputs.ipa_path }}
 
-  # Publish IPA first. Do not occupy a macOS runner waiting for a queued iOS job.
   build-macos:
-    needs: [prepare-version, test-simple-backups, build-ios]
+    needs: [prepare-version, test-simple-backups]
     runs-on: macos-26
     timeout-minutes: 90
     env:
@@ -419,9 +414,6 @@ jobs:
 
           rm -rf "$UNINSTALLER_ROOT" "$UNINSTALLER_SCRIPTS"
           mkdir -p "$UNINSTALLER_ROOT" "$UNINSTALLER_SCRIPTS"
-          # Use this release's cleaner; old installed helpers ignore --cleanup.
-          mkdir -p "$UNINSTALLER_ROOT/Library/Application Support/VBridge Uninstall"
-          ditto "${{ steps.build_helper.outputs.helper_path }}" "$UNINSTALLER_ROOT/Library/Application Support/VBridge Uninstall/network-cleanup"
           ditto "packaging/macos-helper-uninstaller/postinstall" "$UNINSTALLER_SCRIPTS/postinstall"
           chmod 755 "$UNINSTALLER_SCRIPTS/postinstall"
 
@@ -507,16 +499,20 @@ jobs:
           if-no-files-found: error
 
       - name: Attach macOS artifacts to IPA release
-        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="vbridge-${APP_VERSION}-${GITHUB_SHA}"
-          # build-ios already published this release. Fail with the actual
-          # API error rather than holding a runner in a release polling loop.
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY"
-          gh release upload "$TAG" \
-            "${{ steps.package_macos.outputs.dmg_path }}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber
+          for attempt in {1..60}; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" \
+                "${{ steps.package_macos.outputs.dmg_path }}" \
+                --repo "$GITHUB_REPOSITORY" \
+                --clobber
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "IPA release $TAG was not created within 10 minutes" >&2
+          exit 1

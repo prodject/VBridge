@@ -13,6 +13,13 @@ SHARED_DIR="/Users/Shared/VBridge"
 /bin/launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || \
   /bin/launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
 
+# The original release workflow packages only the installed helper. Use its
+# cleanup mode only when the binary has the new route-journal implementation;
+# older helpers ignore unknown flags and must never be started as a cleaner.
+if [ ! -x "$CLEANER" ] && [ -x "$HELPER" ] && /usr/bin/grep -a -q 'network-state.json' "$HELPER"; then
+  CLEANER="$HELPER"
+fi
+
 if [ -x "$CLEANER" ]; then
   cleaned=no
   for attempt in 1 2 3 4 5 6 7 8 9 10; do

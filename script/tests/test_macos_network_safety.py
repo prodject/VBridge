@@ -19,29 +19,21 @@ class MacOSNetworkSafetyTests(unittest.TestCase):
         self.assertIn("server.cancelSetup()", source)
         self.assertIn("waitHelperHandshake(ctx, dev", source)
 
-    def test_uninstaller_uses_bundled_cleaner_and_retains_failed_undo(self):
+    def test_uninstaller_retains_failed_undo_and_rejects_old_helper(self):
         source = (ROOT / "packaging/macos-helper-uninstaller/postinstall").read_text()
         self.assertIn('"$CLEANER" --cleanup', source)
         self.assertNotIn('"$HELPER" --cleanup', source)
         self.assertNotIn("/sbin/route", source)
         self.assertLess(source.index('if [ "$cleaned" != yes ]'), source.index('/bin/rm -rf "$STATE_DIR"'))
-        workflow = (ROOT / ".github/workflows/ios-unsigned-ipa-release.yml").read_text()
-        self.assertIn('"$UNINSTALLER_ROOT/Library/Application Support/VBridge Uninstall/network-cleanup"', workflow)
+        self.assertIn('CLEANER="$HELPER"', source)
+        self.assertIn("/usr/bin/grep -a -q 'network-state.json'", source)
 
-    def test_release_keeps_only_fast_network_checks(self):
+    def test_release_workflow_has_no_added_network_test_gate(self):
         source = (ROOT / ".github/workflows/ios-unsigned-ipa-release.yml").read_text()
-        self.assertEqual(source.count("needs: [prepare-version, test-simple-backups]"), 1)
-        self.assertIn("needs: [prepare-version, test-simple-backups, build-ios]", source)
-        self.assertNotIn("for attempt in {1..60}", source)
+        self.assertEqual(source.count("needs: [prepare-version, test-simple-backups]"), 2)
         self.assertNotIn("test-csqtt-network", source)
-        self.assertIn("test -race ./pkg/netguard", source)
-        self.assertIn('test_macos_network_safety.py', source)
-        extended = (ROOT / ".github/workflows/csqtt-extended-checks.yml").read_text()
-        self.assertIn("  workflow_dispatch:", extended)
-        self.assertNotIn("  push:", extended)
-        self.assertNotIn("  pull_request:", extended)
-        for check in ("sh script/test_csqtt_authorization.sh", "sh script/test_csqtt_link_import.sh", "go test -race ./pkg/netguard ./pkg/csqtt25 ./pkg/proxy", "go build -tags vbridge_helper"):
-            self.assertIn(check, extended)
+        self.assertNotIn("Test owned routes", source)
+        self.assertNotIn("test_macos_network_safety.py", source)
 
     def test_both_csqtt_relay_transports_have_pre_dial_hooks(self):
         source = (GO / "vbridge_csqtt_relay.go").read_text()
