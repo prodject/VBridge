@@ -201,6 +201,14 @@ private struct Tests {
         try check(!gate.contains(old), "Stop invalidates preparation")
         let next = gate.begin()
         try check(!gate.contains(old) && gate.contains(next), "Late old answer cannot start new attempt or replace its errors")
+        let pendingStart = TunnelStartRequest()
+        try check(!pendingStart.isCancelled, "Preference setup admits a fresh start")
+        pendingStart.cancel()
+        try check(pendingStart.isCancelled, "Stop cancels the deferred VPN start")
+        pendingStart.cancel()
+        try check(pendingStart.isCancelled, "Repeated cancellation stays cancelled")
+        let replacementStart = TunnelStartRequest()
+        try check(!replacementStart.isCancelled && pendingStart.isCancelled, "Replacement does not revive old preference callbacks")
         print("CSQTT VK authorization: \(checks) checks passed")
     }
 }

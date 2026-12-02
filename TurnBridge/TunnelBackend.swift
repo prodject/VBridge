@@ -313,7 +313,20 @@ final class VBridgeTunnelManagerStore: ObservableObject {
             queue: .main
         ) { [weak self, weak manager] _ in
             guard let self, let manager, self.manager === manager else { return }
+            let previousStatus = self.status
             self.status = manager.connection.status
+            if self.status == .disconnected,
+               previousStatus == .connecting || previousStatus == .connected ||
+                previousStatus == .reasserting || previousStatus == .disconnecting {
+                // This system API also works in re-signed builds without an
+                // App Group. Do not dump userInfo, which can contain secrets.
+                manager.connection.fetchLastDisconnectError { error in
+                    guard let error = error as NSError? else { return }
+                    DispatchQueue.main.async {
+                        SharedLogger.error("VPN disconnect error: domain=\(error.domain) code=\(error.code): \(error.localizedDescription)")
+                    }
+                }
+            }
         }
     }
 
@@ -341,8 +354,12 @@ enum TunnelBackendFactory {
 final class NetworkExtensionTunnelBackend: TunnelBackend {
     private let managerStore = VBridgeTunnelManagerStore.shared
     private var startupRecoveryWorkItem: DispatchWorkItem?
+    private var activeStartRequest: TunnelStartRequest?
 
     func start(_ configuration: TunnelStartConfiguration, completionHandler: @escaping (Bool) -> Void) {
+        activeStartRequest?.cancel()
+        let request = TunnelStartRequest()
+        activeStartRequest = request
         startupRecoveryWorkItem?.cancel()
         startupRecoveryWorkItem = nil
         SharedLogger.info("Connecting... mode=\(configuration.transportMode.rawValue), peer=\(configuration.peerAddr), listen=\(configuration.listenAddr), n=\(configuration.nValue)")
@@ -357,6 +374,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
         SharedLogger.debug("Packet tunnel provider id: app=\(currentAppBundleId), provider=\(providerBundleIdentifier)")
 
         managerStore.load { loadedManager in
+            guard !request.isCancelled else { return }
             let preExistingTunnelManager = loadedManager
             let tunnelManager = preExistingTunnelManager ?? NETunnelProviderManager()
             SharedLogger.debug("Using \(preExistingTunnelManager != nil ? "existing" : "new") tunnel manager")
@@ -400,6 +418,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
             tunnelManager.isEnabled = true
             TunnelOnDemandController.applyTrustedWiFiSettings(to: tunnelManager)
             tunnelManager.saveToPreferences { error in
+                guard !request.isCancelled else { return }
                 if let error {
                     NSLog("Error (saveToPreferences): \(error)")
                     SharedLogger.error("Failed to save tunnel preferences: \(error.localizedDescription)")
@@ -408,6 +427,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                 }
 
                 tunnelManager.loadFromPreferences { error in
+                    guard !request.isCancelled else { return }
                     if let error {
                         NSLog("Error (loadFromPreferences): \(error)")
                         SharedLogger.error("Failed to reload tunnel preferences: \(error.localizedDescription)")
@@ -433,6 +453,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                     }
                     self.startTunnelSessionAfterPolicySettle(
                         session,
+                        request: request,
                         retriesRemaining: 5,
                         recoveryConfiguration: protocolConfiguration,
                         providerBundleIdentifier: providerBundleIdentifier,
@@ -444,10 +465,13 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
     }
 
     func stop() {
+        activeStartRequest?.cancel()
+        activeStartRequest = nil
         startupRecoveryWorkItem?.cancel()
         startupRecoveryWorkItem = nil
         SharedLogger.info("Disconnecting...")
         let stopManager: (NETunnelProviderManager?) -> Void = { manager in
+            guard self.activeStartRequest == nil else { return }
             guard let manager else {
                 SharedLogger.warning("No tunnel manager found")
                 return
@@ -469,16 +493,19 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
 
     private func startTunnelSessionAfterPolicySettle(
         _ session: NETunnelProviderSession,
+        request: TunnelStartRequest,
         retriesRemaining: Int,
         recoveryConfiguration: NETunnelProviderProtocol? = nil,
         providerBundleIdentifier: String? = nil,
         recoveryAttempted: Bool = false,
         completionHandler: @escaping (Bool) -> Void
     ) {
+        guard !request.isCancelled else { return }
         SharedLogger.debug("Waiting 700ms for VPN policy settle before startTunnel")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
             self.startTunnelSession(
                 session,
+                request: request,
                 retriesRemaining: retriesRemaining,
                 recoveryConfiguration: recoveryConfiguration,
                 providerBundleIdentifier: providerBundleIdentifier,
@@ -490,17 +517,20 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
 
     private func startTunnelSession(
         _ session: NETunnelProviderSession,
+        request: TunnelStartRequest,
         retriesRemaining: Int,
         recoveryConfiguration: NETunnelProviderProtocol? = nil,
         providerBundleIdentifier: String? = nil,
         recoveryAttempted: Bool = false,
         completionHandler: @escaping (Bool) -> Void
     ) {
+        guard !request.isCancelled else { return }
         if session.status == .disconnecting, retriesRemaining > 0 {
             SharedLogger.warning("Tunnel session still disconnecting; retrying start in 1s (remaining=\(retriesRemaining))")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 self.startTunnelSession(
                     session,
+                    request: request,
                     retriesRemaining: retriesRemaining - 1,
                     recoveryConfiguration: recoveryConfiguration,
                     providerBundleIdentifier: providerBundleIdentifier,
@@ -536,6 +566,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
             )
             scheduleStartRecoveryIfNeeded(
                 session: session,
+                request: request,
                 recoveryConfiguration: recoveryConfiguration,
                 providerBundleIdentifier: providerBundleIdentifier,
                 recoveryAttempted: recoveryAttempted
@@ -608,6 +639,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
 
     private func scheduleStartRecoveryIfNeeded(
         session: NETunnelProviderSession,
+        request: TunnelStartRequest,
         recoveryConfiguration: NETunnelProviderProtocol?,
         providerBundleIdentifier: String?,
         recoveryAttempted: Bool
@@ -633,7 +665,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
 
         startupRecoveryWorkItem?.cancel()
         let recoveryCheck = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, !request.isCancelled else { return }
             let status = session.status
             guard status != .connected else { return }
             guard !SharedLogger.didTunnelProviderStart else {
@@ -653,8 +685,9 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
             // manager is removed from preferences. The recreated start is
             // explicitly marked as a recovery attempt, so this cannot loop.
             let recreate = DispatchWorkItem { [weak self] in
-                guard let self else { return }
+                guard let self, !request.isCancelled else { return }
                 self.recreateAndStartTunnel(
+                    request: request,
                     protocolConfiguration: recoveryConfiguration,
                     providerBundleIdentifier: providerBundleIdentifier
                 )
@@ -667,10 +700,12 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
     }
 
     private func recreateAndStartTunnel(
+        request: TunnelStartRequest,
         protocolConfiguration: NETunnelProviderProtocol,
         providerBundleIdentifier: String
     ) {
         NETunnelProviderManager.loadAllFromPreferences { managers, error in
+            guard !request.isCancelled else { return }
             if let error {
                 SharedLogger.error("Failed to load tunnel managers for recovery: \(error.localizedDescription)")
                 return
@@ -683,18 +718,21 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                 return protocolConfiguration.providerBundleIdentifier == providerBundleIdentifier
             }
 
-            self.removeManagers(matchingManagers) {
+            self.removeManagers(matchingManagers, request: request) {
+                guard !request.isCancelled else { return }
                 self.managerStore.clear()
                 let manager = NETunnelProviderManager()
                 manager.protocolConfiguration = protocolConfiguration
                 manager.localizedDescription = "VBridge"
                 manager.isEnabled = true
                 manager.saveToPreferences { error in
+                    guard !request.isCancelled else { return }
                     if let error {
                         SharedLogger.error("Failed to save recreated tunnel manager: \(error.localizedDescription)")
                         return
                     }
                     manager.loadFromPreferences { error in
+                        guard !request.isCancelled else { return }
                         if let error {
                             SharedLogger.error("Failed to reload recreated tunnel manager: \(error.localizedDescription)")
                             return
@@ -706,7 +744,10 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                         self.managerStore.adopt(manager)
                         self.startTunnelSessionAfterPolicySettle(
                             session,
+                            request: request,
                             retriesRemaining: 0,
+                            recoveryConfiguration: protocolConfiguration,
+                            providerBundleIdentifier: providerBundleIdentifier,
                             recoveryAttempted: true
                         ) { started in
                             SharedLogger.info("Recreated tunnel manager start \(started ? "requested" : "failed")")
@@ -717,7 +758,8 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
         }
     }
 
-    private func removeManagers(_ managers: [NETunnelProviderManager], completion: @escaping () -> Void) {
+    private func removeManagers(_ managers: [NETunnelProviderManager], request: TunnelStartRequest, completion: @escaping () -> Void) {
+        guard !request.isCancelled else { return }
         guard let manager = managers.first else {
             completion()
             return
@@ -727,7 +769,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
             if let error {
                 SharedLogger.warning("Failed to remove stale tunnel manager: \(error.localizedDescription)")
             }
-            self.removeManagers(Array(managers.dropFirst()), completion: completion)
+            self.removeManagers(Array(managers.dropFirst()), request: request, completion: completion)
         }
     }
 }

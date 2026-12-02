@@ -74,3 +74,22 @@ enum VKAccountAuthorizationError: LocalizedError {
         "VK requires an authenticated account for this call. Sign in to VK in Settings, or sign in now."
     }
 }
+
+/// Shared by preference callbacks and delayed VPN starts. Stopping or replacing
+/// a request must also cancel callbacks which cannot themselves be unscheduled.
+final class TunnelStartRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}

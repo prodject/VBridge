@@ -662,7 +662,7 @@ struct ContentView: View {
                 if isPreparingTunnelStart,
                    vpnStatus == .connecting,
                    status == .disconnected || status == .invalid {
-                    SharedLogger.debug("Ignoring disconnected manager status during WDTT pre-bootstrap")
+                    SharedLogger.debug("Ignoring disconnected manager status while preparing tunnel startup")
                     return
                 }
                 applyVPNStatus(status)
@@ -1242,9 +1242,10 @@ struct ContentView: View {
                 try Task.checkCancellation()
                 guard connectionPreparationGate.contains(attemptID), vpnStatus == .connecting else { return }
                 connectionPreparationTask = nil
-                connectionPreparationGate.cancel()
-                isPreparingTunnelStart = false
+                // Keep the attempt active through save/reload/policy settle.
+                // The manager still describes the previous disconnected session.
                 startConfiguredTunnel(
+                    attemptID: attemptID,
                     profile: preparedProfile,
                     listenAddr: effectiveListenAddr,
                     configuredThreadCount: configuredThreadCount,
@@ -1353,6 +1354,7 @@ struct ContentView: View {
     }
 
     private func startConfiguredTunnel(
+        attemptID: UUID,
         profile: VPNProfile,
         listenAddr: String,
         configuredThreadCount: Int,
@@ -1390,7 +1392,20 @@ struct ContentView: View {
             csqttUseMasking: profile.csqttUseMasking,
             seededTURN: seededTURN
         ) { isSuccess in
+            guard connectionPreparationGate.contains(attemptID) else { return }
+            connectionPreparationGate.cancel()
+            isPreparingTunnelStart = false
             if isSuccess {
+                // The stale-status grace starts at the VPN request, after VK
+                // authorization and asynchronous preference setup have finished.
+                let requestedAt = Date()
+                connectionStartedAt = requestedAt
+                DispatchQueue.main.asyncAfter(deadline: .now() + tunnelStartStatusGraceInterval + 0.1) {
+                    guard self.connectionStartedAt == requestedAt,
+                          self.vpnStatus == .connecting,
+                          !self.isPreparingTunnelStart else { return }
+                    self.refreshVBridgeStatus()
+                }
 #if targetEnvironment(macCatalyst)
                 applyVPNStatus(.connected)
 #endif
@@ -1789,6 +1804,14 @@ struct ContentView: View {
     private func applyVPNStatus(_ newStatus: NEVPNStatus) {
         let previousStatus = vpnStatus
         guard previousStatus != newStatus else { return }
+
+        if newStatus == .disconnected || newStatus == .invalid || newStatus == .disconnecting,
+           previousStatus == .connecting,
+           !isUserInitiatedDisconnect,
+           isPreparingTunnelStart {
+            SharedLogger.debug("Ignoring disconnected status until tunnel start has been requested")
+            return
+        }
 
         if newStatus == .disconnected || newStatus == .invalid,
            previousStatus == .connecting,
@@ -3490,6 +3513,9 @@ struct ContentView: View {
 
                 SharedLogger.error("Connection timeout while waiting for tunnel readiness")
                 isPreparingTunnelStart = false
+                connectionPreparationTask?.cancel()
+                connectionPreparationTask = nil
+                connectionPreparationGate.cancel()
                 connectionStartedAt = nil
                 resetSpeedTelemetry()
                 app.turnOffTunnel()
