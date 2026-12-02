@@ -79,6 +79,7 @@ type activeTunnel struct {
 	turnServerIP   string
 	defaultGateway string
 	routesApplied  bool
+	stopMonitor    func()
 }
 
 type routeState struct {
@@ -206,6 +207,9 @@ func (s *helperServer) stopLocked() {
 	t := s.active
 	s.active = nil
 
+	if t.stopMonitor != nil {
+		t.stopMonitor()
+	}
 	log.Printf("stopping tunnel interface=%s turn=%s", t.interfaceName, t.turnServerIP)
 	cleanupRoutes(t.interfaceName, t.turnServerIP)
 	if t.proxy != nil {
@@ -489,6 +493,8 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 		return nil, err
 	}
 	runtime.Start()
+	stopSetup := context.AfterFunc(ctx, runtime.cancel)
+	defer stopSetup()
 
 	var tunDevice tun.Device
 	var interfaceName string
@@ -502,6 +508,9 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 		if routesApplied || interfaceName != "" || turnServerIP != "" {
 			cleanupRoutes(interfaceName, turnServerIP)
 			clearRouteState()
+		}
+		if tunDevice != nil {
+			_ = tunDevice.Close()
 		}
 		runtime.Stop()
 	}()
@@ -534,8 +543,10 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 		return nil, err
 	}
 
-	runtime.tunDevice = tunDevice
-	go runtime.runTUNReader(tunDevice)
+	if err := runtime.attachTUNDevice(tunDevice); err != nil {
+		_ = tunDevice.Close()
+		return nil, err
+	}
 	if err := applyRoutes(interfaceName, turnServerIP, defaultGateway); err != nil {
 		return nil, err
 	}
@@ -549,6 +560,7 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 	startSucceeded = true
 	return &activeTunnel{
 		csqtt:          runtime,
+		stopMonitor:    monitorCSQTTNetwork(runtime, interfaceName, turnServerIP),
 		interfaceName:  interfaceName,
 		turnServerIP:   turnServerIP,
 		defaultGateway: defaultGateway,

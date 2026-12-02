@@ -14,6 +14,7 @@ import (
 	mathrand "math/rand"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -329,7 +330,7 @@ func getVKCredsOnce(ctx context.Context, hash string) (*turnCred, error) {
 		return nil, lastErr
 	}
 
-	authData := fmt.Sprintf("session_data=%7B%22version%22%3A2%2C%22device_id%22%3A%22%s%22%2C%22client_version%22%3A1.1%2C%22client_type%22%3A%22SDK_JS%22%7D&method=auth.anonymLogin&format=JSON&application_key=CGMMEJLGDIHBABABA", newDeviceID())
+	authData := anonymousSessionAuthPayload(newDeviceID())
 	authResp, err := doRequest(authData, "https://calls.okcdn.ru/fb.do")
 	if err != nil {
 		return nil, fmt.Errorf("auth.anonymLogin error: %w", err)
@@ -512,4 +513,21 @@ func minInt(a int, b int) int {
 		return a
 	}
 	return b
+}
+
+// Encode the session JSON as a form value. Percent-encoded JSON cannot be
+// used as a fmt format string: sequences such as %7B are format directives.
+func anonymousSessionAuthPayload(deviceID string) string {
+	session, _ := json.Marshal(struct {
+		Version       int     `json:"version"`
+		DeviceID      string  `json:"device_id"`
+		ClientVersion float64 `json:"client_version"`
+		ClientType    string  `json:"client_type"`
+	}{2, deviceID, 1.1, "SDK_JS"})
+	return url.Values{
+		"session_data":    {string(session)},
+		"method":          {"auth.anonymLogin"},
+		"format":          {"JSON"},
+		"application_key": {"CGMMEJLGDIHBABABA"},
+	}.Encode()
 }

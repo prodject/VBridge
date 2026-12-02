@@ -1035,9 +1035,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                         SharedLogger.info("Tunnel up with CSQTT runtime", source: .tunnel)
                     } else {
                         SharedLogger.info("Tunnel up with vk-turn-proxy-ios runtime", source: .wireguard)
-                        traceStartTunnel("starting path monitor for proxy lifecycle hooks if needed")
-                        self.startPathMonitoringIfNeeded()
                     }
+                    traceStartTunnel("starting path monitor for transport lifecycle hooks if needed")
+                    self.startPathMonitoringIfNeeded()
                     SharedLogger.info("Packet tunnel startup completed; reporting Connected to iOS", source: .tunnel)
                     finishStartTunnel(nil, stage: "startup_completed")
                 }
@@ -1235,7 +1235,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private var usesProxyLifecycleHooks: Bool {
-        vbridgeTunnelHandle >= 0 && activeTransportMode != "csqtt"
+        vbridgeTunnelHandle >= 0
     }
 
     private func startPathMonitoringIfNeeded() {
@@ -1629,10 +1629,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let data = Data(String(cString: pointer).utf8)
             guard let stats = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let active = (stats["active_conns"] ?? stats["active_workers"]) as? Int else { return }
-            // total_conns is a cumulative reconnect counter, not the worker
-            // target. Keep the configured target as the denominator.
+            // CSQTT 2.5 reports the count agreed by the server. total_conns
+            // on other transports is cumulative, so keep their configured target.
+            let target = (stats["target_workers"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+                ?? self.connectionTelemetryTarget
             VBridgeLiveActivityStore.publishConnectionTelemetry(
-                active: max(active, 0), total: self.connectionTelemetryTarget
+                active: max(active, 0), total: target
             )
         }
         connectionTelemetryTimer = timer
@@ -1884,7 +1886,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // and recovery loops; iOS may suspend and resume it independently.
         SharedLogger.info("Extension sleep callback received; keeping VPN transport running", source: .tunnel)
 #else
-        if usesProxyLifecycleHooks {
+        if usesProxyLifecycleHooks && activeTransportMode != "csqtt" {
             SharedLogger.info("Extension sleep callback received; pausing proxy runtime", source: .tunnel)
             VBridgeWGPause(vbridgeTunnelHandle)
             didPauseProxyForSleep = true

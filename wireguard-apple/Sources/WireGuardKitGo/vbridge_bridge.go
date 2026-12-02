@@ -809,7 +809,7 @@ func VBridgeWGPause(tunnelHandle C.int32_t) {
 	entry, ok := tunnels[id]
 	tunnelsMu.Unlock()
 
-	if !ok {
+	if !ok || entry.proxy == nil {
 		return
 	}
 
@@ -824,7 +824,7 @@ func VBridgeWGResume(tunnelHandle C.int32_t) {
 	entry, ok := tunnels[id]
 	tunnelsMu.Unlock()
 
-	if !ok {
+	if !ok || entry.proxy == nil {
 		return
 	}
 
@@ -843,7 +843,11 @@ func VBridgeWGWakeHealthCheck(tunnelHandle C.int32_t) {
 		return
 	}
 
-	entry.proxy.WakeHealthCheck()
+	if entry.csqtt != nil {
+		entry.csqtt.WakeHealthCheck()
+	} else if entry.proxy != nil {
+		entry.proxy.WakeHealthCheck()
+	}
 }
 
 // Pre-emptive saturation marking on iOS network-path change. Called
@@ -871,11 +875,15 @@ func VBridgeWGPathChanged(tunnelHandle C.int32_t) {
 	entry, ok := tunnels[id]
 	tunnelsMu.Unlock()
 
-	if !ok || entry.proxy == nil {
+	if !ok {
 		return
 	}
 
-	entry.proxy.OnPathChange()
+	if entry.csqtt != nil {
+		entry.csqtt.OnPathChange()
+	} else if entry.proxy != nil {
+		entry.proxy.OnPathChange()
+	}
 }
 
 // Pause-only path event handler. Called from Swift's NWPathMonitor on
