@@ -47,7 +47,9 @@ secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_SIGNING_CERT_SHA256` pins the expected certificate fingerprint; a
 mismatch fails the build. Keep an offline backup of the keystore and credentials.
 Do not replace the signing identity between releases. CI checks the signature,
-uploads the signed APK as an artifact and attaches it to the common pre-release.
+publishes the signed APK directly in the common pre-release, without depending
+on Actions artifact storage. If Apple builds are still running, their IPA/DMG
+packages are attached to the same release when ready.
 
 Native libraries use 16-KB-compatible segment alignment. The wrapper and
 dependencies are pinned. The generated AAR and signing credentials are not

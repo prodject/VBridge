@@ -299,9 +299,11 @@ current helper's cleanup mode and keeps state if cleanup fails. Older helpers
 without that interface require an update before their recorded state can be
 cleaned safely.
 
-The release workflow publishes the IPA as a non-draft pre-release and attaches
-the DMG when its parallel build finishes. Both uploads verify the release state
-and the presence of the uploaded file.
+The release workflow publishes IPA, DMG and signed APK packages in the same
+non-draft pre-release as their builds finish. Android can create that release
+while Apple builds are still running. Uploads verify the release state and the
+presence of the uploaded file; optional Actions artifact backups do not block
+release publication.
 Additional CSQTT/network checks are available through the scripts under
 `script/` and Go tests under `pkg/netguard`; they do not add release jobs.
 The final real-server, sleep/handover and concurrent-VPN checks still require

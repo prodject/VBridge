@@ -233,6 +233,7 @@ jobs:
           echo "ipa_path=$IPA_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.ipa_filename }}
@@ -506,6 +507,7 @@ jobs:
           echo "dmg_path=$DMG_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload macOS artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package_macos.outputs.dmg_filename }}
@@ -597,11 +599,6 @@ jobs:
           APK_FILENAME="vbridge-android-${ANDROID_VERSION}-${GITHUB_RUN_NUMBER}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$APK_FILENAME"
           echo "filename=$APK_FILENAME" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vbridge-android
-          path: ${{ steps.android_package.outputs.filename }}
-          if-no-files-found: error
       - name: Attach signed Android APK to shared pre-release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -609,15 +606,24 @@ jobs:
         run: |
           set -euo pipefail
           TAG="vbridge-${APP_VERSION}-${GITHUB_SHA}"
-          for attempt in {1..120}; do
-            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$APK_FILENAME" --repo "$GITHUB_REPOSITORY" --clobber
-              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
-                | jq -e --arg asset "$APK_FILENAME" \
-                    '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
+          # Publish directly to Releases. The APK must not depend on the
+          # artifact storage service or on the Apple runner queue.
+          for attempt in {1..5}; do
+            if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              # IPA publication can race this creation. The next view/upload
+              # also handles a release created concurrently by the Apple job.
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" --title "VBridge $APP_VERSION" \
+                --prerelease --notes "Automated VBridge build. Platform packages are attached as their builds finish." || true
+            fi
+            if gh release upload "$TAG" "$APK_FILENAME" --repo "$GITHUB_REPOSITORY" --clobber &&
+               gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
+                 | jq -e --arg asset "$APK_FILENAME" \
+                     '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'; then
               exit 0
             fi
-            sleep 10
+            echo "Release upload/verification attempt $attempt failed; retrying" >&2
+            if [ "$attempt" -lt 5 ]; then sleep 10; fi
           done
-          echo "Shared pre-release was not created; APK remains in workflow artifacts" >&2
+          echo "Could not publish the signed APK to the shared pre-release" >&2
           exit 1
