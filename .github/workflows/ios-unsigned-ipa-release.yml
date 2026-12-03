@@ -59,7 +59,7 @@ jobs:
 
   build-ios:
     needs: [prepare-version, test-simple-backups]
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
 
     env:
@@ -92,7 +92,7 @@ jobs:
         with:
           path: |
             wireguard-apple/Sources/WireGuardKitGo/out
-          key: wireguard-go-bridge-${{ runner.os }}-${{ hashFiles('wireguard-apple/Sources/WireGuardKitGo/go.mod', 'wireguard-apple/Sources/WireGuardKitGo/go.sum', 'wireguard-apple/Sources/WireGuardKitGo/**/*.go', 'wireguard-apple/Sources/WireGuardKitGo/**/*.py', 'wireguard-apple/Sources/WireGuardKitGo/**/*.c', 'wireguard-apple/Sources/WireGuardKitGo/**/*.h', 'wireguard-apple/Sources/WireGuardKitGo/**/*.s', 'wireguard-apple/Sources/WireGuardKitGo/Makefile') }}
+          key: wireguard-go-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wireguard-apple/Sources/WireGuardKitGo/go.mod', 'wireguard-apple/Sources/WireGuardKitGo/go.sum', 'wireguard-apple/Sources/WireGuardKitGo/**/*.go', 'wireguard-apple/Sources/WireGuardKitGo/**/*.py', 'wireguard-apple/Sources/WireGuardKitGo/**/*.c', 'wireguard-apple/Sources/WireGuardKitGo/**/*.h', 'wireguard-apple/Sources/WireGuardKitGo/**/*.s', 'wireguard-apple/Sources/WireGuardKitGo/Makefile') }}
 
       - name: Show toolchain
         run: |
@@ -276,7 +276,7 @@ jobs:
 
   build-macos:
     needs: [prepare-version, test-simple-backups]
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     env:
       XCODE_PROJECT: TurnBridge.xcodeproj
@@ -304,7 +304,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: wireguard-apple/Sources/WireGuardKitGo/out
-          key: wireguard-go-bridge-macos-${{ runner.os }}-${{ hashFiles('wireguard-apple/Sources/WireGuardKitGo/go.mod', 'wireguard-apple/Sources/WireGuardKitGo/go.sum', 'wireguard-apple/Sources/WireGuardKitGo/**/*.go', 'wireguard-apple/Sources/WireGuardKitGo/**/*.py', 'wireguard-apple/Sources/WireGuardKitGo/**/*.c', 'wireguard-apple/Sources/WireGuardKitGo/**/*.h', 'wireguard-apple/Sources/WireGuardKitGo/**/*.s', 'wireguard-apple/Sources/WireGuardKitGo/Makefile') }}
+          key: wireguard-go-bridge-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wireguard-apple/Sources/WireGuardKitGo/go.mod', 'wireguard-apple/Sources/WireGuardKitGo/go.sum', 'wireguard-apple/Sources/WireGuardKitGo/**/*.go', 'wireguard-apple/Sources/WireGuardKitGo/**/*.py', 'wireguard-apple/Sources/WireGuardKitGo/**/*.c', 'wireguard-apple/Sources/WireGuardKitGo/**/*.h', 'wireguard-apple/Sources/WireGuardKitGo/**/*.s', 'wireguard-apple/Sources/WireGuardKitGo/Makefile') }}
 
       - name: Build WDTT deploy server assets
         run: |
