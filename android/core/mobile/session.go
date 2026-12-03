@@ -112,6 +112,10 @@ func (s *Session) run() {
 		links[i] = "https://vk.ru/call/join/" + h
 	}
 	proxy.SetVKCookieAuth(!s.cfg.UseDION && s.cfg.Cookie != "", s.cfg.Cookie, links)
+	workers := s.cfg.Workers
+	if !s.cfg.UseDION && s.cfg.Cookie != "" {
+		workers = proxy.VKAccountWorkerLimit(workers)
+	}
 	s.log("Получаем доступ к TURN")
 	peer, err := net.ResolveUDPAddr("udp", net.JoinHostPort(s.cfg.Host, fmt.Sprint(s.cfg.Port)))
 	if err != nil {
@@ -152,7 +156,7 @@ func (s *Session) run() {
 	}}
 	// The first allocation obtains VK credentials before Android installs TUN.
 	engine, err := csqtt25.Dial(boot, csqtt25.ClientConfig{
-		Password: s.cfg.Password, Workers: s.cfg.Workers, Mode: csqtt25.ModeUnified, Keys: csqtt25.KeysAuto,
+		Password: s.cfg.Password, Workers: workers, Mode: csqtt25.ModeUnified, Keys: csqtt25.KeysAuto,
 		Dial: s.dialRelay, Deliver: func(packet []byte) {
 			select {
 			case s.down <- packet:

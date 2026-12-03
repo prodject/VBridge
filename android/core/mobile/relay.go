@@ -32,7 +32,11 @@ func (p *credentialPool) held() []string {
 	defer p.mu.Unlock()
 	var a []string
 	for _, s := range p.slots {
-		if s.active > 0 {
+		if s.cred.QuotaKey != "" {
+			if s.active >= 10 {
+				a = append(a, s.cred.QuotaKey)
+			}
+		} else if s.active > 0 {
 			a = append(a, s.cred.Address)
 		}
 	}
@@ -65,9 +69,10 @@ func (p *credentialPool) acquire(ctx context.Context, id int) (proxy.TURNCreds, 
 				s := p.slots[(start+i)%len(p.slots)]
 				if s.active < 10 && fresh(s.cred) {
 					s.active++
+					cred := s.cred
 					p.mu.Unlock()
 					var once sync.Once
-					return s.cred, func() { once.Do(func() { p.mu.Lock(); s.active--; p.mu.Unlock() }) }, nil
+					return cred, func() { once.Do(func() { p.mu.Lock(); s.active--; p.mu.Unlock() }) }, nil
 				}
 			}
 		}
@@ -97,22 +102,37 @@ func (p *credentialPool) acquire(ctx context.Context, id int) (proxy.TURNCreds, 
 				}
 			}
 			p.slots = retained
-			for _, address := range append([]string{cred.Address}, cred.Addresses...) {
-				if address == "" {
-					continue
-				}
-				duplicate := false
-				for _, s := range p.slots {
-					if s.cred.Address == address && s.cred.Username == cred.Username && s.cred.Password == cred.Password {
-						duplicate = true
+			if cred.QuotaKey != "" {
+				var existing *credentialSlot
+				for _, slot := range p.slots {
+					if slot.cred.QuotaKey == cred.QuotaKey {
+						existing = slot
 						break
 					}
 				}
-				if !duplicate {
-					copy := *cred
-					copy.Address = address
-					copy.Addresses = []string{address}
-					p.slots = append(p.slots, &credentialSlot{cred: copy})
+				if existing != nil {
+					existing.cred = *cred
+				} else {
+					p.slots = append(p.slots, &credentialSlot{cred: *cred})
+				}
+			} else {
+				for _, address := range append([]string{cred.Address}, cred.Addresses...) {
+					if address == "" {
+						continue
+					}
+					duplicate := false
+					for _, s := range p.slots {
+						if s.cred.Address == address && s.cred.Username == cred.Username && s.cred.Password == cred.Password {
+							duplicate = true
+							break
+						}
+					}
+					if !duplicate {
+						copy := *cred
+						copy.Address = address
+						copy.Addresses = []string{address}
+						p.slots = append(p.slots, &credentialSlot{cred: copy})
+					}
 				}
 			}
 		}

@@ -173,6 +173,8 @@ func (e *CallUnavailableError) Error() string {
 // Address stays populated as Addresses[0] for back-compat with code that
 // reads the singular field (cred caches, log strings, JSON marshaling).
 type TURNCreds struct {
+	// QuotaKey groups authenticated allocations across endpoints and refreshes.
+	QuotaKey string `json:",omitempty"`
 	// Invalidated closes when this call is replaced or its VPN disconnects.
 	Invalidated <-chan struct{}
 	// Transport is empty for legacy callers; DION preserves its advertised
@@ -185,6 +187,17 @@ type TURNCreds struct {
 	Password     string
 	Address      string   // host:port — primary address (= Addresses[0])
 	Addresses    []string // all VK-returned TURN endpoints, len >= 1
+}
+
+// CredentialQuotaKey keeps anonymous/DION address grouping unchanged.
+func CredentialQuotaKey(c *TURNCreds) string {
+	if c == nil {
+		return ""
+	}
+	if c.QuotaKey != "" {
+		return c.QuotaKey
+	}
+	return c.Address
 }
 
 func (c TURNCreds) IsInvalidated() bool {
@@ -1132,10 +1145,11 @@ type credCacheEntry struct {
 // across the fetch call) so a long captcha solve on one slot cannot
 // block fast-path get() calls on other conns' fresh slots.
 type credPool struct {
-	mu       sync.Mutex
-	pool     []credPoolEntry // indexed by slot index; grown lazily up to size
-	size     int             // pool capacity, derived from NumConns via poolSizeForNumConns
-	cooldown time.Duration   // post-failure skip-fetch window (default 5m)
+	accountTarget int // Account pools have one slot per call, without anonymous reserve slots.
+	mu            sync.Mutex
+	pool          []credPoolEntry // indexed by slot index; grown lazily up to size
+	size          int             // pool capacity, derived from NumConns via poolSizeForNumConns
+	cooldown      time.Duration   // post-failure skip-fetch window (default 5m)
 
 	// authErrors counts pion-reported 401/403 errors per slot since the
 	// slot was last (re)filled. Reset to 0 on seedSlot, tryFill success,
@@ -1931,7 +1945,11 @@ func (cp *credPool) get(connIdx int, allowCaptchaBlock bool) (string, *TURNCreds
 				inFlight++
 			}
 		}
-		coldStartTarget := (cp.size + 3) / 4 // ceil(size/4) ≈ ceil(NumConns/connsPerSlot)
+		coldStartTarget := (cp.size + 3) / 4
+		if cp.accountTarget > 0 {
+			coldStartTarget = cp.accountTarget
+		}
+		// ceil(size/4) ≈ ceil(NumConns/connsPerSlot)
 		if coldStartTarget < 1 {
 			coldStartTarget = 1
 		}
@@ -1952,6 +1970,9 @@ func (cp *credPool) get(connIdx int, allowCaptchaBlock bool) (string, *TURNCreds
 	now := time.Now()
 	target := -1
 	for _, slot := range candidatesOrdered() {
+		if cp.pool[slot].creds != nil && cp.pool[slot].creds.QuotaKey != "" && cp.pool[slot].active > 0 {
+			continue
+		}
 		if cp.isFreshLocked(slot) {
 			continue // saturated-fresh, must not be replaced
 		}
@@ -2075,6 +2096,10 @@ func (cp *credPool) release(slot int) {
 		cp.pool[slot].active--
 		if cp.pool[slot].active == 0 {
 			cp.pool[slot].lastUsedAt = time.Now()
+			if cp.pool[slot].creds != nil && cp.pool[slot].creds.QuotaKey != "" {
+				// A stale account slot can now be refreshed without losing leases.
+				slotBecomesUsable = true
+			}
 		}
 	}
 	cp.mu.Unlock()
@@ -2442,6 +2467,10 @@ func (cp *credPool) tryFill(slot int, allowCaptchaBlock bool, abortIfAvailableGT
 	for len(cp.pool) <= slot {
 		cp.pool = append(cp.pool, credPoolEntry{})
 	}
+	if cp.pool[slot].creds != nil && cp.pool[slot].creds.QuotaKey != "" && cp.pool[slot].active > 0 {
+		cp.mu.Unlock()
+		return false
+	}
 	if cp.isFreshLocked(slot) {
 		cp.mu.Unlock()
 		return true
@@ -2520,6 +2549,9 @@ func (cp *credPool) pickSlotToFill() int {
 	now := time.Now()
 	for i := 0; i < cp.size; i++ {
 		e := cp.pool[i]
+		if e.creds != nil && e.creds.QuotaKey != "" && e.active > 0 {
+			continue
+		}
 		if entryIsFresh(e) {
 			continue // fresh (cred not yet near expiry)
 		}
@@ -2543,19 +2575,27 @@ func (cp *credPool) pickSlotToFill() int {
 func (cp *credPool) invalidate() {
 	cp.mu.Lock()
 	n := 0
-	for _, e := range cp.pool {
+	for i, e := range cp.pool {
 		if e.creds != nil {
 			n++
 		}
+		cp.pool[i] = invalidatedPoolEntry(e)
 	}
-	// Reset to pre-sized empty slice so subsequent ops (seedSlot
-	// relocation, pickSlotToFill iteration) keep seeing the full
-	// slot array; see newCredPool's pre-size comment.
-	cp.pool = make([]credPoolEntry, cp.size)
 	cp.mu.Unlock()
 	if n > 0 {
 		log.Printf("credpool: invalidated %d entries", n)
 	}
+}
+
+// Old leases still release by slot index. Retain their account quota until
+// they drain, even when a reset or another worker rejects the credentials.
+func invalidatedPoolEntry(e credPoolEntry) credPoolEntry {
+	if e.creds != nil && e.creds.QuotaKey != "" && e.active > 0 {
+		copy := *e.creds
+		copy.RefreshAfter = time.Now().Add(-time.Second)
+		return credPoolEntry{addr: e.addr, creds: &copy, active: e.active}
+	}
+	return credPoolEntry{}
 }
 
 // invalidateEntry drops one slot (by pool index, not necessarily a
@@ -2578,7 +2618,7 @@ func (cp *credPool) invalidateEntry(slot int) {
 	cp.mu.Lock()
 	dropped := slot < len(cp.pool) && cp.pool[slot].creds != nil
 	if slot < len(cp.pool) {
-		cp.pool[slot] = credPoolEntry{}
+		cp.pool[slot] = invalidatedPoolEntry(cp.pool[slot])
 	}
 	cp.mu.Unlock()
 	if dropped {
@@ -2965,7 +3005,7 @@ func (cp *credPool) fetchForSlot(slot int, allow bool) (string, *TURNCreds, erro
 	var held []string
 	for i, e := range cp.pool {
 		if i != slot && e.creds != nil && e.addr != "" {
-			held = append(held, e.addr)
+			held = append(held, CredentialQuotaKey(e.creds))
 		}
 	}
 	cp.mu.Unlock()

@@ -1221,7 +1221,7 @@ struct ContentView: View {
         isUserInitiatedDisconnect = false
         UserNotificationDispatcher.shared.clearConnectionIssueNotification()
         resetSpeedTelemetry()
-        let configuredThreadCount = max(profile.nValue, 1)
+        let configuredThreadCount = effectiveConnectionTarget(for: profile)
         vpnStatus = .connecting
         isPreparingTunnelStart = true
         connectionStartedAt = Date()
@@ -3173,7 +3173,11 @@ struct ContentView: View {
         if profile.transportMode == .wg, isAmneziaObfuscated(profile.wgQuickConfig) {
             return 1
         }
-        return max(profile.nValue, 1)
+        let requested = max(profile.nValue, 1)
+        if !profile.useDION, profile.transportMode != .wg, VKCookieStore.accountAuthEnabled {
+            return min(requested, profile.vkAccountWorkerCapacity)
+        }
+        return requested
     }
 
     private func isAmneziaObfuscated(_ config: String) -> Bool {

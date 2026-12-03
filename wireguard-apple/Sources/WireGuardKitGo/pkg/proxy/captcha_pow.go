@@ -638,19 +638,22 @@ func newSessionClient() tls_client.HttpClient {
 // identical token across fetches; fresh jar → distinct tokens. The free path
 // (creds_vkcalls.go) does NOT need this — its identity is the per-fetch
 // device-bound anonymous_token JWT, immune to the shared cookie.
-func newFreshSessionClient() tls_client.HttpClient {
+func newFreshSessionClient(extra ...tls_client.HttpClientOption) tls_client.HttpClient {
 	var clientProfile profiles.ClientProfile
 	if desktopChromeProfile() != nil {
 		clientProfile = profiles.Chrome_146
 	} else {
 		clientProfile = customSafariIOS26Profile()
 	}
-	client, cerr := tls_client.NewHttpClient(tls_client.NewNoopLogger(),
+	options := []tls_client.HttpClientOption{
 		tls_client.WithTimeoutSeconds(20),
-		tls_client.WithDialer(net.Dialer{Control: dialControl, Timeout: 20*time.Second}),
+		tls_client.WithDialer(net.Dialer{Control: dialControl, Timeout: 20 * time.Second}),
 		tls_client.WithClientProfile(clientProfile),
 		tls_client.WithCookieJar(tls_client.NewCookieJar()),
-	)
+	}
+	options = append(options, extra...)
+	client, cerr := tls_client.NewHttpClient(tls_client.NewNoopLogger(), options...)
+
 	if cerr != nil {
 		log.Printf("pow: ERROR creating fresh session client: %v — falling back to singleton", cerr)
 		return GetSessionClient()

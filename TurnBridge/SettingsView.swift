@@ -76,7 +76,7 @@ struct SettingsView: View {
                         .disableAutocorrection(true)
                 }
 
-                Stepper("Connections (n): \(profile.nValue)", value: binding(\.nValue), in: 1...32)
+                Stepper("Connections (n): \(profile.nValue)", value: binding(\.nValue), in: 1...100)
                 Stepper("Workers per TURN identity: \(profile.credsGroupSize)", value: binding(\.credsGroupSize), in: 1...32)
                 Text("`n` controls total parallel TURN sessions. The vk-turn-proxy-ios runtime is tuned for fast 30-connection startup.")
                     .font(.caption)

@@ -18,8 +18,8 @@ type csqttCredentialSlot struct {
 }
 
 // Session-local leases work without shared files or App Group preferences.
-// A credential on another relay is a separate allocation quota; copying the
-// same credential into several pool entries must never multiply that quota.
+// Account quotas are shared by all credentials and endpoints for a call.
+// Anonymous credentials retain the existing per-relay allocation quotas.
 type csqttCredentialPool struct {
 	mu       sync.Mutex
 	slots    []*csqttCredentialSlot
@@ -35,6 +35,16 @@ func newCSQTTCredentialPool(seed *turnCred, fetch getCredsFunc) *csqttCredential
 
 func (p *csqttCredentialPool) add(cred *turnCred) {
 	if cred == nil {
+		return
+	}
+	if cred.quotaKey != "" {
+		for _, slot := range p.slots {
+			if slot.cred.quotaKey == cred.quotaKey {
+				slot.cred = cloneTurnCred(cred)
+				return
+			}
+		}
+		p.slots = append(p.slots, &csqttCredentialSlot{cred: cloneTurnCred(cred)})
 		return
 	}
 	addresses := append([]string{cred.addr}, cred.turnURLs...)
@@ -63,7 +73,19 @@ func (p *csqttCredentialPool) addresses() []string {
 }
 
 func (p *csqttCredentialPool) activeAddresses() []string {
-	return p.relayAddresses(true)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var held []string
+	for _, slot := range p.slots {
+		if slot.cred.quotaKey != "" {
+			if slot.active >= csqttConnectionsPerRelay {
+				held = append(held, slot.cred.quotaKey)
+			}
+		} else if slot.active > 0 {
+			held = append(held, slot.cred.addr)
+		}
+	}
+	return held
 }
 
 func (p *csqttCredentialPool) relayAddresses(activeOnly bool) []string {

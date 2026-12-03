@@ -168,6 +168,9 @@ func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
 	// Legacy extra-thread, device-id and masking options do not belong to 2.5.
 	// Every 2.5 session uses the unified wrapper and its own epoch identity.
 	workers := config.NumConns
+	if !proxy.IsDIONLink(config.VKLink) && proxy.VKCookieAuthEnabled() {
+		workers = proxy.VKAccountWorkerLimit(workers)
+	}
 	if workers < csqtt25.MinWorkers {
 		workers = csqtt25.MinWorkers
 	}
@@ -218,7 +221,7 @@ func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
 				return nil, err
 			}
 			return &turnCred{user: c.Username, pass: c.Password, addr: c.Address,
-				turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}, nil
+				turnURLs: c.Addresses, quotaKey: c.QuotaKey, refreshAfter: c.RefreshAfter, lifetime: 10 * time.Minute, fetchedAt: time.Now()}, nil
 		}
 	}
 	normalizedSource := func(ctx context.Context, hash string) (*turnCred, error) {

@@ -220,6 +220,11 @@ private struct Tests {
         try check(dionProfile.effectiveCallLink == profile.vkLink, "Turning off DION restores the unchanged VK call")
         let legacy = try JSONDecoder().decode(VPNProfile.self, from: Data(#"{"vkLink":"legacy"}"#.utf8))
         try check(!legacy.useDION && legacy.effectiveCallLink == "legacy", "Existing profiles default to VK")
+        var accountProfile = legacy
+        accountProfile.vkLink = "https://vk.ru/call/join/abcdefghijklmnop?source=test abcdefghijklmnop,https://vk.com/call/join/qrstuvwxyz012345#fragment"
+        try check(accountProfile.vkAccountWorkerCapacity == 20, "Account worker capacity counts unique calls, including duplicate URL/hash forms")
+        accountProfile.vkLink += " uvwxyz0123456789 zyxwvutsrqponmlk"
+        try check(accountProfile.vkAccountWorkerCapacity == 40, "Four calls allow forty account workers")
         var gate = ConnectionPreparationGate()
         let old = gate.begin()
         try check(gate.contains(old), "Current preparation admitted")

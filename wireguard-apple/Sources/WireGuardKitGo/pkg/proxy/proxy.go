@@ -404,6 +404,8 @@ func NewProxy(cfg Config) *Proxy {
 	}
 	if !IsDIONLink(cfg.VKLink) && VKCookieAuthEnabled() {
 		cfg.CredCacheMode = VKCredentialCacheMode()
+		cfg.CredCachePath = "" // Old address-based slots cannot represent per-call quotas.
+		cfg.NumConns = VKAccountWorkerLimit(cfg.NumConns)
 		// A seed carries only one address, and could duplicate a disk slot
 		// for the same account/relay. Cookie slots mint/refresh explicitly.
 		cfg.SeededTURN = nil
@@ -501,8 +503,16 @@ func NewProxy(cfg Config) *Proxy {
 		cfg.CredCachePath = ""
 		cfg.CredCacheMode = "dion"
 	}
-	p.credPool = newCredPool(ctx, poolSizeForNumConns(cfg.NumConns), cfg.CredPoolCooldown, cfg.CredCachePath, cfg.CredCacheMode, p.fetchFreshCreds)
+	poolSize := poolSizeForNumConns(cfg.NumConns)
 	if !IsDIONLink(cfg.VKLink) && VKCookieAuthEnabled() {
+		poolSize = len(cookieSnapshot().links)
+		if poolSize < 1 {
+			poolSize = 1
+		}
+	}
+	p.credPool = newCredPool(ctx, poolSize, cfg.CredPoolCooldown, cfg.CredCachePath, cfg.CredCacheMode, p.fetchFreshCreds)
+	if !IsDIONLink(cfg.VKLink) && VKCookieAuthEnabled() {
+		p.credPool.accountTarget = (cfg.NumConns + 9) / 10
 		p.credPool.fetchSlot = func(slot int, held []string) (string, *TURNCreds, error) {
 			c, err := VKCookieCredForSlot(p.ctx, slot, p.config.TurnServer, p.config.TurnPort, held)
 			if err != nil {

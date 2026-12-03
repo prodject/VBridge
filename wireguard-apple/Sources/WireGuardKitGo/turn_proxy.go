@@ -1025,6 +1025,7 @@ func oneTurnConnectionLoop(ctx context.Context, turnParams *turnParams, peer *ne
 }
 
 type turnCred struct {
+    quotaKey string
 	user, pass, addr string
 	turnURLs         []string
 	transport        string

@@ -1068,6 +1068,7 @@ private struct SplitTunnelRuleListView: View {
 }
 
 struct GlobalSettingsView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(BypassTunnelPreference.key, store: BypassTunnelPreference.defaults) private var bypassVPNTunnel = false
     @State private var changingBypass = false
     @State private var bypassError: String?
@@ -1291,7 +1292,10 @@ struct GlobalSettingsView: View {
             trustedWiFiSummary = TrustedWiFiStorage.summary(TrustedWiFiStorage.load())
             vkAuthorizationStatus = VKCookieStore.statusText()
         }
-        .task { await refreshVKAuthorizationStatus() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await refreshVKAuthorizationStatus()
+        }
     }
 
     @MainActor
@@ -1301,11 +1305,14 @@ struct GlobalSettingsView: View {
             return
         }
         let savedStatus = VKCookieStore.statusText()
-        vkAuthorizationStatus = "Checking VK session…"
+        // Keep the usable saved-session status while the background check runs.
+        // Cancellation/suspension must not leave the UI stuck on Checking.
+        vkAuthorizationStatus = savedStatus
         let result = await Task.detached(priority: .userInitiated) {
             stored.cookieHeader.withCString { VBridgeWGValidateVKSession($0) }
         }.value
-        guard !Task.isCancelled, VKCookieStore.load()?.savedAt == stored.savedAt else { return }
+        guard !Task.isCancelled, scenePhase == .active,
+              VKCookieStore.load()?.savedAt == stored.savedAt else { return }
         switch result {
         case 1: vkAuthorizationStatus = savedStatus.replacingOccurrences(of: "saved until", with: "valid until")
         case 0: vkAuthorizationStatus = "VK session rejected — sign in again"

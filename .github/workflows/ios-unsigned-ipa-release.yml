@@ -41,7 +41,7 @@ jobs:
           cache-dependency-path: |
             wireguard-apple/Sources/WireGuardKitGo/go.sum
             android/core/go.sum
-      - name: Test DION bootstrap, rotation and credential isolation
+      - name: Test DION lifecycle, VK call quotas and DNS recovery
         working-directory: wireguard-apple/Sources/WireGuardKitGo
         run: |
           go test -race ./pkg/proxy

@@ -92,6 +92,15 @@ struct VPNProfile: Codable, Identifiable, Equatable {
 
     var effectiveCallLink: String { useDION ? "dion:auto" : vkLink }
 
+    var vkAccountWorkerCapacity: Int {
+        if transportMode == .csqtt && csqttHasAccessToken { return 10 }
+        let parts = vkLink.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+        let hashes = parts.filter { !$0.isEmpty }.map { value -> String in
+            let tail = value.range(of: "/call/join/").map { String(value[$0.upperBound...]) } ?? value
+            return String(tail.prefix { $0 != "?" && $0 != "#" }).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        return max(Set(hashes.filter { !$0.isEmpty }).count, 1) * 10
+    }
     var peerAddr: String
     var listenAddr: String
     var nValue: Int

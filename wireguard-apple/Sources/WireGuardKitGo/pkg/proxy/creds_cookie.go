@@ -19,8 +19,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	fhttp "github.com/bogdanfinn/fhttp"
+	tls_client "github.com/bogdanfinn/tls-client"
 	"github.com/google/uuid"
 )
 
@@ -56,7 +58,7 @@ func SetVKCookieAuth(enabled bool, header string, links []string) {
 	header = strings.TrimSpace(header)
 	var normalized []string
 	for _, link := range links {
-		for _, part := range strings.FieldsFunc(link, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+		for _, part := range strings.FieldsFunc(link, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
 			part = strings.TrimSpace(part)
 			if i := strings.Index(part, "/call/join/"); i >= 0 {
 				part = part[i+len("/call/join/"):]
@@ -65,7 +67,7 @@ func SetVKCookieAuth(enabled bool, header string, links []string) {
 				part = part[:i]
 			}
 			part = strings.TrimRight(part, "/")
-			if part != "" {
+			if part != "" && !containsCookieCall(normalized, part) {
 				normalized = append(normalized, part)
 			}
 		}
@@ -73,7 +75,7 @@ func SetVKCookieAuth(enabled bool, header string, links []string) {
 	mode := "anon"
 	if enabled {
 		sum := sha256.Sum256([]byte(header + "\x00" + strings.Join(normalized, "\x00")))
-		mode = "cookie:" + hex.EncodeToString(sum[:])
+		mode = "cookie-call-v2:" + hex.EncodeToString(sum[:])
 	}
 	cookieState.Lock()
 	cookieState.config = cookieConfig{enabled: enabled, header: header, links: normalized, mode: mode, generation: cookieState.config.generation + 1}
@@ -108,7 +110,8 @@ func recordCookieRejection(generation uint64, err error) {
 }
 
 func cookiePost(ctx context.Context, header string) func(string, url.Values, string) (map[string]interface{}, error) {
-	client := newFreshSessionClient()
+	client := newFreshSessionClient(tls_client.WithProxyDialerFactory(vkDNSDialerFactory))
+	context.AfterFunc(ctx, client.CloseIdleConnections)
 	client.SetFollowRedirect(false)
 	return func(endpoint string, form url.Values, bearer string) (map[string]interface{}, error) {
 		req, err := fhttp.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
@@ -251,7 +254,7 @@ func fetchVKCookieCreds(ctx context.Context, linkID, header string, post func(st
 	}
 	api.RawQuery = ""
 	api.Fragment = ""
-	sessionData, _ := json.Marshal(map[string]interface{}{"version": 3, "device_id": uuid.New().String(), "client_version": "1.1", "client_type": "SDK_JS", "auth_token": authToken})
+	sessionData, _ := json.Marshal(map[string]interface{}{"version": 3, "device_id": cookieCallDeviceID(header, linkID), "client_version": 1.1, "client_type": "SDK_JS", "auth_token": authToken})
 	login, err := request(api.String(), url.Values{"method": {"auth.anonymLogin"}, "application_key": {appKey}, "format": {"JSON"}, "session_data": {string(sessionData)}}, "")
 	if err != nil {
 		return nil, err
@@ -285,8 +288,36 @@ func fetchVKCookieCreds(ctx context.Context, linkID, header string, post func(st
 	return creds, nil
 }
 
-// Unique relay per pool slot: an account has one quota per TURN relay, not
-// one quota per newly minted token. Re-minting must not manufacture twins.
+// Account quotas belong to calls, not to TURN addresses or token generations.
+// A refreshed token for the same call must never create another allocation budget.
+func containsCookieCall(calls []string, call string) bool {
+	for _, existing := range calls {
+		if existing == call {
+			return true
+		}
+	}
+	return false
+}
+
+func cookieCallDeviceID(header, call string) string {
+	// The saved session cookie is device-local and survives process restarts.
+	// Hash it; never expose cookies in a device ID, quota key or log.
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("vbridge-vk-call\x00"+header+"\x00"+call)).String()
+}
+
+func cookieCallQuotaKey(header, call string) string {
+	return "vkcall:" + cookieCallDeviceID(header, call)
+}
+
+func VKAccountWorkerLimit(requested int) int {
+	c := cookieSnapshot()
+	if c.enabled && len(c.links) > 0 && requested > len(c.links)*10 {
+		return len(c.links) * 10
+	}
+	return requested
+}
+
+// held contains quota identities from other slots, not relay addresses.
 func VKCookieCredForSlot(ctx context.Context, slot int, hostOverride, portOverride string, held []string) (*TURNCreds, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -309,35 +340,45 @@ func VKCookieCredForSlot(ctx context.Context, slot int, hostOverride, portOverri
 		cookieMints.assigned = map[int]string{}
 	}
 	unavailable := map[string]bool{}
-	for _, a := range held {
-		unavailable[a] = true
+	for _, key := range held {
+		unavailable[key] = true
 	}
-	for s, a := range cookieMints.assigned {
-		if s != slot {
-			unavailable[a] = true
+	for other, key := range cookieMints.assigned {
+		if other != slot {
+			unavailable[key] = true
 		}
 	}
-	type candidate struct {
-		address string
-		creds   *TURNCreds
+	// Prefer this slot's call across refreshes and address changes.
+	calls := append([]string(nil), c.links...)
+	for i, call := range calls {
+		if cookieCallQuotaKey(c.header, call) == cookieMints.assigned[slot] {
+			calls[0], calls[i] = calls[i], calls[0]
+			break
+		}
 	}
-	claim := func(item candidate) *TURNCreds {
-		cookieMints.assigned[slot] = item.address
-		return &TURNCreds{Username: item.creds.Username, Password: item.creds.Password, Address: item.address, Addresses: []string{item.address}}
-	}
-	var list []candidate
-	seen := map[string]bool{}
-	for _, link := range c.links {
-		cached := cookieMints.cache[link]
+	var lastErr error
+	for _, call := range calls {
+		key := cookieCallQuotaKey(c.header, call)
+		if unavailable[key] {
+			continue
+		}
+		cached := cookieMints.cache[call]
 		if cached.creds == nil || time.Since(cached.fetched) > 5*time.Minute {
-			creds, err := fetchVKCookieCreds(ctx, link, c.header, cookiePost(ctx, c.header))
+			creds, err := fetchVKCookieCreds(ctx, call, c.header, cookiePost(ctx, c.header))
 			if err != nil {
 				recordCookieRejection(c.generation, err)
-				return nil, err
+				if errors.Is(err, ErrVKCookieRejected) || ctx.Err() != nil {
+					return nil, err
+				}
+				lastErr = err
+				continue // An unavailable call must not hide another working call.
 			}
 			cached = cookieCached{creds: creds, fetched: time.Now()}
-			cookieMints.cache[link] = cached
+			cookieMints.cache[call] = cached
 		}
+		copy := *cached.creds
+		copy.QuotaKey = key
+		copy.Addresses = nil
 		for _, address := range cached.creds.Addresses {
 			host, port, err := net.SplitHostPort(address)
 			if err != nil {
@@ -349,35 +390,29 @@ func VKCookieCredForSlot(ctx context.Context, slot int, hostOverride, portOverri
 			if portOverride != "" {
 				port = portOverride
 			}
-			address = net.JoinHostPort(host, port)
-			if !seen[address] {
-				seen[address] = true
-				item := candidate{address, cached.creds}
-				list = append(list, item)
-				// Discover another call only when this one has no usable relay.
-				// A dead secondary call must not break an already usable slot.
-				if !unavailable[address] && (cookieMints.assigned[slot] == "" || cookieMints.assigned[slot] == address) {
-					return claim(item), nil
-				}
-			}
+			copy.Addresses = append(copy.Addresses, net.JoinHostPort(host, port))
 		}
-	}
-	selected := -1
-	for i, item := range list {
-		if !unavailable[item.address] {
-			if selected < 0 {
-				selected = i
-			}
-			if cookieMints.assigned[slot] == item.address {
-				selected = i
-				break
-			}
+		if len(copy.Addresses) == 0 {
+			continue
 		}
+		copy.Address = copy.Addresses[0]
+		// Refresh on a short provider-specific deadline, not the anonymous
+		// pool's 30-minute expiry margin; authenticated TTL may be shorter.
+		copy.RefreshAfter = cached.fetched.Add(5 * time.Minute)
+		if expiry, ok := parseCredExpiry(copy.Username); ok && expiry.Add(-30*time.Second).Before(copy.RefreshAfter) {
+			copy.RefreshAfter = expiry.Add(-30 * time.Second)
+		}
+		if !time.Now().Before(copy.RefreshAfter) {
+			delete(cookieMints.cache, call)
+			continue
+		}
+		cookieMints.assigned[slot] = key
+		return &copy, nil
 	}
-	if selected < 0 {
-		return nil, errors.New("no distinct authenticated TURN relay available; add a different VK call or lower Connections")
+	if lastErr != nil {
+		return nil, lastErr
 	}
-	return claim(list[selected]), nil
+	return nil, errors.New("no free VK call quota; add another call or lower Connections (maximum 10 per call)")
 }
 func GetVKCookieProbe(ctx context.Context, linkID string) (*TURNCreds, error) {
 	c := cookieSnapshot()

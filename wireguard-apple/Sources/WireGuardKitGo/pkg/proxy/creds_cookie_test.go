@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -13,7 +15,7 @@ func TestCookieRecipeUsesAuthenticatedJoin(t *testing.T) {
 	calls := 0
 	post := func(endpoint string, form url.Values, bearer string) (map[string]interface{}, error) {
 		calls++
-		switch calls {
+		switch (calls-1)%5 + 1 {
 		case 1:
 			if endpoint != "https://login.vk.ru/?act=web_token" || form.Get("app_id") != "6287487" {
 				t.Fatal("wrong session exchange")
@@ -33,6 +35,12 @@ func TestCookieRecipeUsesAuthenticatedJoin(t *testing.T) {
 			if endpoint != "https://calls.okcdn.ru/fb.do" || form.Get("method") != "auth.anonymLogin" || !strings.Contains(form.Get("session_data"), `"auth_token":"call-secret"`) {
 				t.Fatal("account token missing from SDK session")
 			}
+			var session struct {
+				DeviceID string `json:"device_id"`
+			}
+			if err := json.Unmarshal([]byte(form.Get("session_data")), &session); err != nil || session.DeviceID != cookieCallDeviceID("remixsid=session-secret", "abcdefghijklmnop") {
+				t.Fatal("SDK login did not use the stable call device identity")
+			}
 			return map[string]interface{}{"session_key": "session-secret"}, nil
 		case 5:
 			if form.Get("method") != "vchat.joinConversationByLink" || form.Get("session_key") != "session-secret" || form.Get("joinLink") != "abcdefghijklmnop" || form.Has("anonymToken") {
@@ -49,6 +57,9 @@ func TestCookieRecipeUsesAuthenticatedJoin(t *testing.T) {
 	}
 	if calls != 5 || c.Username != "account-user" || c.Password != "turn-secret" || len(c.Addresses) != 2 || c.Address != "192.0.2.1:3478" {
 		t.Fatal("authenticated TURN response lost fields")
+	}
+	if _, err := fetchVKCookieCreds(context.Background(), "abcdefghijklmnop", "remixsid=session-secret", post); err != nil || calls != 10 {
+		t.Fatal("credential refresh did not repeat the stable-device login", err)
 	}
 }
 func TestCookieRejectionNeverReachesAnonymousJoin(t *testing.T) {
@@ -91,33 +102,27 @@ func seedCookieTest(t *testing.T) {
 	cookieMints.assigned = map[int]string{}
 	<-cookieMintPermit
 }
-func TestCookieSlotsAreDistinctRelaysNotTokenTwins(t *testing.T) {
+func TestCookieCallQuotaCannotMultiplyAcrossRelayAddresses(t *testing.T) {
 	seedCookieTest(t)
 	a, err := VKCookieCredForSlot(context.Background(), 0, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := VKCookieCredForSlot(context.Background(), 1, "", "", nil)
-	if err != nil {
-		t.Fatal(err)
+	if a.QuotaKey == "" {
+		t.Fatal("account call has no quota identity")
 	}
-	if a.Address == b.Address || a.Username != b.Username {
-		t.Fatal("same account quota must be split across distinct relays")
-	}
-	if _, err = VKCookieCredForSlot(context.Background(), 2, "", "", nil); err == nil {
-		t.Fatal("manufactured another account quota by minting a token")
+	if _, err = VKCookieCredForSlot(context.Background(), 1, "", "", nil); err == nil {
+		t.Fatal("two addresses manufactured a second quota for one call")
 	}
 }
-func TestCookieSlotHonorsExistingPoolSeed(t *testing.T) {
+func TestCookieSlotHonorsHeldCallQuota(t *testing.T) {
 	seedCookieTest(t)
-	c, err := VKCookieCredForSlot(context.Background(), 1, "", "", []string{"192.0.2.1:3478"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Address != "192.0.2.2:3478" {
-		t.Fatal("duplicated a relay already held by another pool slot")
+	key := cookieCallQuotaKey("remixsid=secret", "abcdefghijklmnop")
+	if _, err := VKCookieCredForSlot(context.Background(), 0, "", "", []string{key}); err == nil {
+		t.Fatal("duplicated a call already held by another pool group")
 	}
 }
+
 func TestCookieUsableRelayDoesNotRequireSecondaryCall(t *testing.T) {
 	seedCookieTest(t)
 	cookieState.Lock()
@@ -169,4 +174,93 @@ func TestCookieLateRejectionDoesNotPoisonNewLogin(t *testing.T) {
 		t.Fatal("runtime did not surface login rejection")
 	}
 	SetVKCookieAuth(false, "", nil)
+}
+
+func TestCookieDeviceIdentitySurvivesCredentialRefresh(t *testing.T) {
+	id := cookieCallDeviceID("remixsid=saved-session", "call-one")
+	if id != cookieCallDeviceID("remixsid=saved-session", "call-one") {
+		t.Fatal("refresh changed device identity")
+	}
+	if id == cookieCallDeviceID("remixsid=saved-session", "call-two") || id == cookieCallDeviceID("remixsid=another-session", "call-one") {
+		t.Fatal("device identity crossed call/account boundary")
+	}
+	if strings.Contains(id, "saved-session") {
+		t.Fatal("device identity exposed cookie")
+	}
+}
+
+func TestCookieFortyWorkersShareFourIndependentCallQuotas(t *testing.T) {
+	var calls []string
+	for i := 0; i < 4; i++ {
+		calls = append(calls, fmt.Sprintf("abcdefghijklmnop%d", i))
+	}
+	SetVKCookieAuth(true, "remixsid=secret", calls)
+	t.Cleanup(func() { SetVKCookieAuth(false, "", nil) })
+	c := cookieSnapshot()
+	cookieMintPermit <- struct{}{}
+	cookieMints.generation = c.generation
+	cookieMints.assigned = map[int]string{}
+	cookieMints.cache = map[string]cookieCached{}
+	for i, call := range calls {
+		cookieMints.cache[call] = cookieCached{creds: &TURNCreds{Username: fmt.Sprint("account-", i), Password: "p", Address: "192.0.2.1:3478", Addresses: []string{"192.0.2.1:3478", "192.0.2.2:3478"}}, fetched: time.Now()}
+	}
+	<-cookieMintPermit
+	p := NewProxy(Config{VKLink: strings.Join(calls, ","), NumConns: 40})
+	defer p.Stop()
+	if p.config.NumConns != 40 || p.credPool.size != 4 {
+		t.Fatal("account plan does not match 4 calls x 10 streams")
+	}
+	counts := map[string]int{}
+	var slots []int
+	for worker := 0; worker < 40; worker++ {
+		_, cred, slot, err := p.credPool.get(worker, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts[cred.QuotaKey]++
+		slots = append(slots, slot)
+		if counts[cred.QuotaKey] > 10 {
+			t.Fatal("call quota exceeded")
+		}
+	}
+	if len(counts) != 4 {
+		t.Fatal("different calls on the same relay were merged")
+	}
+	if _, _, _, err := p.credPool.get(40, false); err == nil {
+		t.Fatal("41st worker exceeded four-call quota")
+	}
+	for _, slot := range slots {
+		p.credPool.release(slot)
+	}
+	if VKAccountWorkerLimit(100) != 40 {
+		t.Fatal("requested worker limit exceeds available calls")
+	}
+}
+
+func TestCookieInvalidationRetainsActiveCallBudget(t *testing.T) {
+	for _, resetAll := range []bool{false, true} {
+		cp := newCredPool(context.Background(), 1, time.Second, "", "", func(bool) (string, *TURNCreds, error) {
+			t.Fatal("replaced a call while old leases were active")
+			return "", nil, nil
+		})
+		cp.accountTarget = 1
+		cp.pool[0] = credPoolEntry{addr: "192.0.2.1:3478", creds: &TURNCreds{QuotaKey: "call-a", RefreshAfter: time.Now().Add(time.Hour)}, active: 10}
+		if resetAll {
+			cp.invalidate()
+		} else {
+			cp.invalidateEntry(0)
+		}
+		if cp.pool[0].active != 10 || entryIsFresh(cp.pool[0]) {
+			t.Fatal("invalidation lost leases or retained rejected credentials")
+		}
+		if _, _, _, err := cp.get(0, false); err == nil {
+			t.Fatal("invalidation multiplied a live call's quota")
+		}
+		for i := 0; i < 10; i++ {
+			cp.release(0)
+		}
+		if cp.pool[0].active != 0 {
+			t.Fatal("old leases did not drain")
+		}
+	}
 }
