@@ -48,8 +48,8 @@ secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 mismatch fails the build. Keep an offline backup of the keystore and credentials.
 Do not replace the signing identity between releases. CI checks the signature,
 publishes the signed APK directly in the common pre-release, without depending
-on Actions artifact storage. If Apple builds are still running, their IPA/DMG
-packages are attached to the same release when ready.
+on Actions artifact storage. The build order is IPA → DMG → APK; Android runs
+only after the Apple packages have been published successfully.
 
 Native libraries use 16-KB-compatible segment alignment. The wrapper and
 dependencies are pinned. The generated AAR and signing credentials are not

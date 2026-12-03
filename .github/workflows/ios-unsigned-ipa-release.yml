@@ -275,7 +275,7 @@ jobs:
                 '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
 
   build-macos:
-    needs: [prepare-version, test-simple-backups]
+    needs: [prepare-version, test-simple-backups, build-ios]
     runs-on: macos-26-intel
     timeout-minutes: 90
     env:
@@ -539,7 +539,7 @@ jobs:
           exit 1
 
   build-android:
-    needs: [prepare-version, test-simple-backups]
+    needs: [prepare-version, test-simple-backups, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
