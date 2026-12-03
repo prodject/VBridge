@@ -922,9 +922,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let bootstrapElapsed = Int(Date().timeIntervalSince(bootstrapStartedAt) * 1000)
             traceStartTunnel("bootstrap ready returned value=\(ready) elapsedMs=\(bootstrapElapsed)")
             guard ready == 1 else {
-                let failure: Error = isCSQTT
-                    ? self.csqttRuntimeError(handle: handle, fallback: ready == 0 ? "CSQTT bootstrap timed out" : "CSQTT bootstrap failed")
-                    : PacketTunnelProviderError.invalidProtocolConfiguration
+                let failure = self.bootstrapRuntimeError(
+                    handle: handle,
+                    fallback: "\(transportMode.uppercased()) bootstrap \(ready == 0 ? "timed out" : "failed")"
+                )
                 VBridgeWGTurnOff(handle)
                 self.vbridgeTunnelHandle = -1
                 if ready == 0 {
@@ -1238,6 +1239,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             if !detail.isEmpty { message = detail }
         }
         return NSError(domain: "VBridge.CSQTT", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private func bootstrapRuntimeError(handle: Int32, fallback: String) -> NSError {
+        var message = fallback
+        if let pointer = VBridgeWGGetBootstrapError(handle) {
+            defer { free(UnsafeMutableRawPointer(pointer)) }
+            let detail = String(cString: pointer)
+            if !detail.isEmpty { message = detail }
+        }
+        return NSError(domain: "VBridge.Bootstrap", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     private func waitForCSQTTProvision(handle: Int32, timeoutMs: Int32) -> String? {

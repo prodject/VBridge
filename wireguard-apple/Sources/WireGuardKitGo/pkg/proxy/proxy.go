@@ -390,8 +390,10 @@ type Proxy struct {
 	// caller waits up to timeout for the user to solve and the first conn to
 	// come up after Resume(). Used by bridge's wgWaitBootstrapReady so Swift
 	// can defer setTunnelNetworkSettings until VK bootstrap is actually done.
-	bootstrapDoneCh   chan error
-	bootstrapDoneOnce sync.Once
+	bootstrapDoneCh       chan error
+	bootstrapDoneOnce     sync.Once
+	bootstrapError        atomic.Pointer[error]
+	bootstrapAttemptError atomic.Pointer[error]
 }
 
 // NewProxy creates a new proxy instance.
@@ -568,8 +570,40 @@ func NewProxy(cfg Config) *Proxy {
 // user may still solve it and a conn will come up via Resume()).
 func (p *Proxy) signalBootstrapDone(err error) {
 	p.bootstrapDoneOnce.Do(func() {
+		if err != nil {
+			p.bootstrapError.Store(&err)
+		} else {
+			p.bootstrapAttemptError.Store(nil)
+		}
 		p.bootstrapDoneCh <- err
 	})
+}
+
+// BootstrapErrorText survives cancellation and does not consume readiness.
+// The app can retrieve it before destroying a failed runtime, without shared logs.
+func (p *Proxy) BootstrapErrorText() string {
+	err := p.bootstrapError.Load()
+	if err == nil {
+		err = p.bootstrapAttemptError.Load()
+	}
+	if err == nil {
+		return ""
+	}
+	message := (*err).Error()
+	secrets := []string{p.config.WrapAPassword, cookieSnapshot().header}
+	p.credPool.mu.Lock()
+	for _, entry := range p.credPool.pool {
+		if entry.creds != nil {
+			secrets = append(secrets, entry.creds.Username, entry.creds.Password)
+		}
+	}
+	p.credPool.mu.Unlock()
+	for _, secret := range secrets {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[redacted]")
+		}
+	}
+	return message
 }
 
 // WaitBootstrap blocks until bootstrap is ready, a fatal error occurred,
@@ -1943,6 +1977,7 @@ func (p *Proxy) runConnection(sessCtx context.Context, linkID string, readyCh ch
 			duration := time.Since(start)
 			log.Printf("proxy: [conn %d] session ended after %s: %s", connIdx, duration.Round(time.Second), err)
 			if !signaled && readyCh != nil {
+				p.bootstrapAttemptError.Store(&err)
 				return err
 			}
 

@@ -278,7 +278,7 @@ func TestDIONCreationErrorDoesNotRetryMutationOrFallBack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for i := 0; i < 3; i++ {
-		if _, err := s.Credentials(ctx); err == nil || strings.Contains(err.Error(), "private-token") {
+		if _, err := s.Credentials(ctx); err == nil || strings.Contains(err.Error(), "private-token") || !strings.Contains(err.Error(), "temporary call creation") {
 			t.Fatal("creation failure missing or leaked secret")
 		}
 	}

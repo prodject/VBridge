@@ -45,7 +45,7 @@ jobs:
         working-directory: wireguard-apple/Sources/WireGuardKitGo
         run: |
           go test -race ./pkg/proxy
-          go test . -run 'TestDION|TestParseHashes|TestCSQTT' -count=1
+          go test . -run 'TestDION|TestParseHashes|TestCSQTT|TestBootstrap' -count=1
       - name: Test Android connector lifecycle and protected relay sockets
         working-directory: android/core
         run: go test -race ./mobile

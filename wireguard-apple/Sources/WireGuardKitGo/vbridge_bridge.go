@@ -542,6 +542,21 @@ func VBridgeWGWaitBootstrapReady(tunnelHandle C.int32_t, timeoutMs C.int32_t) C.
 	return -1
 }
 
+//export VBridgeWGGetBootstrapError
+func VBridgeWGGetBootstrapError(tunnelHandle C.int32_t) *C.char {
+	return C.CString(bootstrapErrorText(int32(tunnelHandle)))
+}
+
+func bootstrapErrorText(handle int32) string {
+	tunnelsMu.Lock()
+	entry := tunnels[handle]
+	tunnelsMu.Unlock()
+	if entry != nil && entry.proxy != nil {
+		return entry.proxy.BootstrapErrorText()
+	}
+	return csqttErrorText(handle)
+}
+
 // Attaches a WireGuard device to an already-bootstrapped proxy. The caller
 // is expected to have observed VBridgeWGWaitBootstrapReady return 1 first (so the
 // first TURN conn is live). Creates the TUN from tunFd, wires it to a

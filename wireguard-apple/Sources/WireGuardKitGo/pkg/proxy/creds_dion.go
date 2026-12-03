@@ -149,7 +149,15 @@ func (c *dionConnector) request(ctx context.Context, method, endpoint, token str
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("DION: request failed; check your connection")
+		var dns *net.DNSError
+		var network net.Error
+		if errors.As(err, &dns) {
+			return errors.New("DION: DNS lookup failed")
+		}
+		if errors.As(err, &network) && network.Timeout() {
+			return errors.New("DION: request timed out")
+		}
+		return errors.New("DION: network request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -227,7 +235,7 @@ func (c *dionConnector) createRoom(ctx context.Context) (*dionRoom, error) {
 	guestClient.Jar = nil
 	guestConnector.client = &guestClient
 	if err := guestConnector.request(ctx, "POST", c.api+"/platform/v1/users/register/guest", "", map[string]string{"name": name}, &auth); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("DION: guest registration: %w", err)
 	}
 	if auth.AccessToken == "" {
 		return nil, errors.New("DION: guest access token is missing")
@@ -242,7 +250,7 @@ func (c *dionConnector) createRoom(ctx context.Context) (*dionRoom, error) {
 	// Do not retry or fall back to another POST after an ambiguous timeout:
 	// the service may already have created a room despite a lost response.
 	if err := c.request(ctx, "POST", c.api+"/conference/v1/events", auth.AccessToken, map[string]string{"type": "temporary"}, &event); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("DION: temporary call creation: %w", err)
 	}
 	if event.ID == "" {
 		return nil, errors.New("DION: temporary call response has no event ID")
@@ -256,7 +264,7 @@ func (c *dionConnector) connectRoom(ctx context.Context, room *dionRoom) (*TURNC
 		URL string `json:"url"`
 	}
 	if err := c.request(ctx, "POST", c.api+"/conference/v1/connect/wss", room.token, map[string]string{"session_id": session}, &ticket); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("DION: signaling ticket: %w", err)
 	}
 	wsURL, err := url.Parse(ticket.URL)
 	// Production tickets are restricted to DION; local HTTP endpoints are
