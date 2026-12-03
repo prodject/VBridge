@@ -37,10 +37,12 @@ Enable **DION call** below **VK Call** in the client settings. Connecting the
 VPN uses a signed-in DION creator account to create a temporary room, then
 registers a separate guest with a random name to join it. On Apple clients,
 sign in once through **Settings → DION Authorization**, directly below
-**VK Authorization**. The embedded browser uses desktop mode to avoid DION's
-mobile-app installation page. Successful login/refresh responses and HttpOnly
-cookies supply the session even before the web app writes its access-token cookie.
-**Save session** retries capture/verification; closing cancels an unverified login.
+**VK Authorization**. The embedded browser opens DION's separate sign-in passport,
+bypassing the video client's mobile-app and unsupported-browser screens. Successful
+login responses and HttpOnly cookies supply the session. If only a refresh cookie
+is available, **Save session** stops the web client and exchanges it for account
+tokens before verification. Saving shows progress and failures show an alert;
+closing cancels an unverified login.
 The browser validates that this is an account rather than a guest; passwords are not stored. Account tokens are stored in Keychain
 on Apple, transferred to the extension only through start options, and refreshed
 by the extension as the single owner. Its latest refresh token is retained across

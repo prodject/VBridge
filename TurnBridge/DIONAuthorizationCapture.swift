@@ -2,7 +2,9 @@ import Foundation
 
 /// Only public DION auth endpoints may supply session material to the bridge.
 enum DIONAuthorizationCapture {
-    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    // The passport is separate from the video client and its browser/WebRTC gate.
+    static let signInURL = URL(string: "https://dion.vc/auth/login?referrer=https%3A%2F%2Fdion.vc%2F")!
     static let messageName = "vbridgeDIONAuthorization"
 
     static func trustedHost(_ host: String) -> Bool {
@@ -14,6 +16,8 @@ enum DIONAuthorizationCapture {
               url.port == nil || url.port == 443, let host = url.host, trustedHost(host) else { return false }
         return ["/v2/users/login/web", "/platform/v1/auth/refresh/web",
                 "/platform/v1/auth/login/qr-code/hash", "/platform/v2/auth/auth-providers/dion/login/password",
+                "/platform/v1/auth/auth-providers/dion/login", "/platform/v1/auth/auth-providers/dion/login/hash",
+                "/platform/v2/auth/auth-providers/dion/login",
                 "/platform/v2/auth/auth-providers/dion/login/hash", "/platform/v2/auth/login/hash/mobile"].contains(url.path)
     }
 
@@ -42,13 +46,7 @@ enum DIONAuthorizationCapture {
     }
 
     static func candidate(cookies: [HTTPCookie], captured: Tokens?, now: Date = Date()) -> Candidate? {
-        let trusted = cookies.filter {
-            trustedHost($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) &&
-                ($0.expiresDate.map { $0 > now } ?? true) && token($0.value)
-        }.sorted {
-            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).count <
-                $1.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).count
-        }
+        let trusted = trustedCookies(cookies, now: now)
         // Login/refresh responses precede the SPA writing vc-access-token.
         // A refresh token may be delivered only in an HttpOnly Set-Cookie.
         let refreshCookie = trusted.first { $0.name == "vc-refresh-token" }
@@ -56,6 +54,20 @@ enum DIONAuthorizationCapture {
               let refresh = captured?.refresh ?? refreshCookie?.value else { return nil }
         return Candidate(access: access, refresh: refresh,
             refreshExpiresAt: refreshCookie?.value == refresh ? refreshCookie?.expiresDate?.timeIntervalSince1970 : nil)
+    }
+
+    static func refreshCookie(_ cookies: [HTTPCookie]) -> HTTPCookie? {
+        trustedCookies(cookies).first { $0.name == "vc-refresh-token" }
+    }
+
+    private static func trustedCookies(_ cookies: [HTTPCookie], now: Date = Date()) -> [HTTPCookie] {
+        cookies.filter {
+            trustedHost($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) &&
+                ($0.expiresDate.map { $0 > now } ?? true) && token($0.value)
+        }.sorted {
+            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).count <
+                $1.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).count
+        }
     }
 
     // Observe successful auth responses without reading passwords, consuming
@@ -72,6 +84,8 @@ enum DIONAuthorizationCapture {
       try { Object.defineProperty(navigator, 'maxTouchPoints', {get: () => 0, configurable: true}); } catch (_) {}
       const paths = new Set(['/v2/users/login/web', '/platform/v1/auth/refresh/web',
         '/platform/v1/auth/login/qr-code/hash', '/platform/v2/auth/auth-providers/dion/login/password',
+        '/platform/v1/auth/auth-providers/dion/login', '/platform/v1/auth/auth-providers/dion/login/hash',
+        '/platform/v2/auth/auth-providers/dion/login',
         '/platform/v2/auth/auth-providers/dion/login/hash', '/platform/v2/auth/login/hash/mobile']);
       function allowed(source) {
         try {
