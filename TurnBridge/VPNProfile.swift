@@ -5,6 +5,14 @@ struct SeededTURNCredentials: Codable, Equatable {
     let username: String
     let password: String
     var addresses: [String]? = nil
+    var quotaKey: String? = nil
+    var refreshAfter: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case address, username, password, addresses
+        case quotaKey = "quota_key"
+        case refreshAfter = "refresh_after"
+    }
 
     var relayAddresses: [String] {
         var seen = Set<String>()
@@ -12,12 +20,15 @@ struct SeededTURNCredentials: Codable, Equatable {
     }
 
     var providerConfiguration: [String: Any] {
-        [
+        var result: [String: Any] = [
             "address": address,
             "username": username,
             "password": password,
             "addresses": relayAddresses
         ]
+        if let quotaKey { result["quota_key"] = quotaKey }
+        if let refreshAfter { result["refresh_after"] = refreshAfter }
+        return result
     }
 }
 

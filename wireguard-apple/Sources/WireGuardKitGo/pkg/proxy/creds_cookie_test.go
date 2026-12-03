@@ -264,3 +264,63 @@ func TestCookieInvalidationRetainsActiveCallBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestCookieSRTPKeepsAuthenticatedPreflightWithoutReminting(t *testing.T) {
+	seedCookieTest(t)
+	seed := stampCookieCreds(&TURNCreds{Address: "192.0.2.1:3478", Addresses: []string{"192.0.2.1:3478", "192.0.2.2:3478"}, Username: "seed-user", Password: "seed-password"}, "remixsid=secret", "abcdefghijklmnop", time.Now())
+	p := NewProxy(Config{VKLink: "abcdefghijklmnop", UseSrtp: true, NumConns: 20, SeededTURN: seed})
+	defer p.Stop()
+	p.credPool.fetchSlot = func(int, []string) (string, *TURNCreds, error) {
+		t.Fatal("SRTP discarded authenticated preflight and repeated VK login")
+		return "", nil, nil
+	}
+	for i := 0; i < 10; i++ {
+		_, cred, _, err := p.credPool.get(i, false)
+		if err != nil {
+			t.Fatalf("authenticated preflight lost: %v", err)
+		}
+		if cred == nil || cred.QuotaKey != seed.QuotaKey || cred.Username != seed.Username {
+			t.Fatal("authenticated preflight identity changed")
+		}
+	}
+	if _, _, _, err := p.credPool.get(10, false); err == nil {
+		t.Fatal("seed aliases multiplied one call's quota")
+	}
+	for i := 0; i < 10; i++ {
+		p.credPool.release(0)
+	}
+}
+
+func TestCookiePreflightRejectsExpiredAnonymousAndOtherAccountSeeds(t *testing.T) {
+	seedCookieTest(t)
+	base := stampCookieCreds(&TURNCreds{Address: "192.0.2.1:3478", Username: "u", Password: "p"}, "remixsid=secret", "abcdefghijklmnop", time.Now())
+	for _, kind := range []string{"anonymous", "account", "call", "expired"} {
+		seed := *base
+		switch kind {
+		case "anonymous":
+			seed.QuotaKey = ""
+		case "account":
+			seed.QuotaKey = cookieCallQuotaKey("remixsid=another-account", "abcdefghijklmnop")
+		case "call":
+			seed.QuotaKey = cookieCallQuotaKey("remixsid=secret", "another-call")
+		case "expired":
+			seed.RefreshAfter = time.Now().Add(-time.Second)
+		}
+		if VKAccountSeed(&seed) != nil {
+			t.Fatal("accepted foreign or stale seed", kind)
+		}
+	}
+}
+
+func TestCookieMissingCallDoesNotRevokeValidAuthorization(t *testing.T) {
+	seedCookieTest(t)
+	err := cookieResponseError(map[string]interface{}{"error_code": float64(1107), "error_msg": "EXTERNAL_API_ERROR : 9000:Call not found private-token"})
+	var unavailable *CallUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Code != 9000 || errors.Is(err, ErrVKCookieRejected) || strings.Contains(err.Error(), "private-token") {
+		t.Fatal("missing call confused with bad login or exposed response")
+	}
+	recordCookieRejection(cookieSnapshot().generation, err)
+	if VKCookieAuthError() != "" {
+		t.Fatal("missing call invalidated saved authorization")
+	}
+}

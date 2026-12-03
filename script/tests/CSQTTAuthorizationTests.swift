@@ -220,6 +220,12 @@ private struct Tests {
         try check(dionProfile.effectiveCallLink == profile.vkLink, "Turning off DION restores the unchanged VK call")
         let legacy = try JSONDecoder().decode(VPNProfile.self, from: Data(#"{"vkLink":"legacy"}"#.utf8))
         try check(!legacy.useDION && legacy.effectiveCallLink == "legacy", "Existing profiles default to VK")
+        let accountSeed = SeededTURNCredentials(address: "192.0.2.1:3478", username: "u", password: "p", addresses: ["192.0.2.1:3478", "192.0.2.2:3478"], quotaKey: "call-quota", refreshAfter: 2_000_000_000)
+        let accountSeedRoundTrip = try JSONDecoder().decode(SeededTURNCredentials.self, from: JSONEncoder().encode(accountSeed))
+        try check(accountSeedRoundTrip == accountSeed, "Helper Codable handoff retains authenticated TURN seed metadata")
+        try check(accountSeed.providerConfiguration["quota_key"] as? String == "call-quota" && accountSeed.providerConfiguration["refresh_after"] as? Double == 2_000_000_000, "Extension preference handoff retains account quota and deadline")
+        let legacySeed = try JSONDecoder().decode(SeededTURNCredentials.self, from: Data(#"{"address":"192.0.2.1:3478","username":"u","password":"p"}"#.utf8))
+        try check(legacySeed.quotaKey == nil && legacySeed.refreshAfter == nil, "Legacy anonymous seeds remain readable")
         var accountProfile = legacy
         accountProfile.vkLink = "https://vk.ru/call/join/abcdefghijklmnop?source=test abcdefghijklmnop,https://vk.com/call/join/qrstuvwxyz012345#fragment"
         try check(accountProfile.vkAccountWorkerCapacity == 20, "Account worker capacity counts unique calls, including duplicate URL/hash forms")

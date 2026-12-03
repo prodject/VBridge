@@ -71,12 +71,7 @@ type tunnelStartConfiguration struct {
 	WGMTU                   int         `json:"wgMTU"`
 }
 
-type seededTURN struct {
-	Addresses []string `json:"addresses,omitempty"`
-	Address   string   `json:"address"`
-	Username  string   `json:"username"`
-	Password  string   `json:"password"`
-}
+type seededTURN = seededTURNConfig
 
 type activeTunnel struct {
 	device         *device.Device
@@ -593,10 +588,7 @@ func startCSQTTTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activ
 		DeviceID:          cfg.CSQTTDeviceID,
 	}
 	if cfg.SeededTURN != nil && strings.TrimSpace(cfg.SeededTURN.Address) != "" {
-		pcfg.SeededTURN = &seededTURNConfig{
-			Address: cfg.SeededTURN.Address, Addresses: cfg.SeededTURN.Addresses,
-			Username: cfg.SeededTURN.Username, Password: cfg.SeededTURN.Password,
-		}
+		pcfg.SeededTURN = cfg.SeededTURN
 	}
 
 	runtime, err := newCSQTTRuntime(pcfg)
@@ -687,12 +679,7 @@ func newProxy(cfg tunnelStartConfiguration) (*proxy.Proxy, error) {
 
 	var seeded *proxy.TURNCreds
 	if cfg.SeededTURN != nil && cfg.SeededTURN.Address != "" {
-		seeded = &proxy.TURNCreds{
-			Address:   cfg.SeededTURN.Address,
-			Addresses: cfg.SeededTURN.Addresses,
-			Username:  cfg.SeededTURN.Username,
-			Password:  cfg.SeededTURN.Password,
-		}
+		seeded = cfg.SeededTURN.credentials()
 	}
 
 	numConns := cfg.NValue
@@ -722,12 +709,7 @@ func newProxy(cfg tunnelStartConfiguration) (*proxy.Proxy, error) {
 func newSRTPProxy(cfg tunnelStartConfiguration) (*proxy.Proxy, error) {
 	var seeded *proxy.TURNCreds
 	if cfg.SeededTURN != nil && strings.TrimSpace(cfg.SeededTURN.Address) != "" {
-		seeded = &proxy.TURNCreds{
-			Address:   cfg.SeededTURN.Address,
-			Addresses: cfg.SeededTURN.Addresses,
-			Username:  cfg.SeededTURN.Username,
-			Password:  cfg.SeededTURN.Password,
-		}
+		seeded = cfg.SeededTURN.credentials()
 	}
 	wrapKey, err := decodeWrapKey(cfg.TransportMode == "srtpCommunity", cfg.WrapKeyHex)
 	if err != nil {

@@ -208,9 +208,16 @@ func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
 	}
 	var seed *turnCred
 	if c := config.SeededTURN; !proxy.IsDIONLink(config.VKLink) && c != nil && strings.TrimSpace(c.Address) != "" {
-		seed = &turnCred{user: c.Username, pass: c.Password, addr: c.Address,
-			turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}
-		r.settleDelay = csqttSeededSettle
+		creds := c.credentials()
+		if proxy.VKCookieAuthEnabled() {
+			creds = proxy.VKAccountSeed(creds)
+		}
+		if creds != nil {
+			seed = &turnCred{user: creds.Username, pass: creds.Password, addr: creds.Address,
+				turnURLs: creds.Addresses, quotaKey: creds.QuotaKey, refreshAfter: creds.RefreshAfter,
+				lifetime: 10 * time.Minute, fetchedAt: time.Now()}
+			r.settleDelay = csqttSeededSettle
+		}
 	}
 	if !proxy.IsDIONLink(config.VKLink) && proxy.VKCookieAuthEnabled() {
 		// The lease pool owns the active relay set. Reuse the mint slot so

@@ -177,6 +177,13 @@ func cookieResponseError(value map[string]interface{}) error {
 	if code == 5 || code == 27 || code == 28 {
 		return ErrVKCookieRejected
 	}
+	message, _ := item["error_msg"].(string)
+	if code == 9000 || code == 951 || (code == 1107 && strings.Contains(strings.ToLower(message), "call not found")) {
+		return &CallUnavailableError{Code: 9000, Message: "VK call not found. Create a new call or replace the invite link."}
+	}
+	if code == 9008 || code == 954 {
+		return &CallUnavailableError{Code: int(code), Message: "VK call invite is unavailable. Replace the invite link."}
+	}
 	return fmt.Errorf("VK account API error %d", int(code)) // never echo server text/tokens
 }
 func cookieWebToken(ctx context.Context, header string, post func(string, url.Values, string) (map[string]interface{}, error)) (string, error) {
@@ -309,6 +316,38 @@ func cookieCallQuotaKey(header, call string) string {
 	return "vkcall:" + cookieCallDeviceID(header, call)
 }
 
+func stampCookieCreds(creds *TURNCreds, header, call string, fetched time.Time) *TURNCreds {
+	copy := *creds
+	copy.QuotaKey = cookieCallQuotaKey(header, call)
+	copy.RefreshAfter = fetched.Add(5 * time.Minute)
+	if expiry, ok := parseCredExpiry(copy.Username); ok && expiry.Add(-30*time.Second).Before(copy.RefreshAfter) {
+		copy.RefreshAfter = expiry.Add(-30 * time.Second)
+	}
+	return &copy
+}
+
+// VKAccountSeed accepts only a fresh preflight from this saved session and
+// one of its configured calls. Anonymous/old-account seeds cannot enter it.
+func VKAccountSeed(creds *TURNCreds) *TURNCreds {
+	c := cookieSnapshot()
+	if creds == nil || !c.enabled || c.header == "" || creds.Address == "" || creds.Username == "" || creds.Password == "" || !time.Now().Before(creds.RefreshAfter) {
+		return nil
+	}
+	for _, call := range c.links {
+		if creds.QuotaKey == cookieCallQuotaKey(c.header, call) {
+			copy := stampCookieCreds(creds, c.header, call, time.Now())
+			if creds.RefreshAfter.Before(copy.RefreshAfter) {
+				copy.RefreshAfter = creds.RefreshAfter
+			}
+			if !time.Now().Before(copy.RefreshAfter) {
+				return nil
+			}
+			return copy
+		}
+	}
+	return nil
+}
+
 func VKAccountWorkerLimit(requested int) int {
 	c := cookieSnapshot()
 	if c.enabled && len(c.links) > 0 && requested > len(c.links)*10 {
@@ -376,8 +415,7 @@ func VKCookieCredForSlot(ctx context.Context, slot int, hostOverride, portOverri
 			cached = cookieCached{creds: creds, fetched: time.Now()}
 			cookieMints.cache[call] = cached
 		}
-		copy := *cached.creds
-		copy.QuotaKey = key
+		copy := *stampCookieCreds(cached.creds, c.header, call, cached.fetched)
 		copy.Addresses = nil
 		for _, address := range cached.creds.Addresses {
 			host, port, err := net.SplitHostPort(address)
@@ -398,10 +436,6 @@ func VKCookieCredForSlot(ctx context.Context, slot int, hostOverride, portOverri
 		copy.Address = copy.Addresses[0]
 		// Refresh on a short provider-specific deadline, not the anonymous
 		// pool's 30-minute expiry margin; authenticated TTL may be shorter.
-		copy.RefreshAfter = cached.fetched.Add(5 * time.Minute)
-		if expiry, ok := parseCredExpiry(copy.Username); ok && expiry.Add(-30*time.Second).Before(copy.RefreshAfter) {
-			copy.RefreshAfter = expiry.Add(-30 * time.Second)
-		}
 		if !time.Now().Before(copy.RefreshAfter) {
 			delete(cookieMints.cache, call)
 			continue
@@ -421,5 +455,8 @@ func GetVKCookieProbe(ctx context.Context, linkID string) (*TURNCreds, error) {
 	}
 	creds, err := fetchVKCookieCreds(ctx, linkID, c.header, cookiePost(ctx, c.header))
 	recordCookieRejection(c.generation, err)
+	if err == nil {
+		creds = stampCookieCreds(creds, c.header, linkID, time.Now())
+	}
 	return creds, err
 }

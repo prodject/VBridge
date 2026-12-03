@@ -147,10 +147,23 @@ func decodeWrapKey(useWrap bool, hexStr string) ([]byte, error) {
 // Carried in NetworkExtension preferences, including on installations without
 // an App Group. Keep all relay addresses returned by the pre-bootstrap probe.
 type seededTURNConfig struct {
-	Address   string   `json:"address"`
-	Addresses []string `json:"addresses,omitempty"`
-	Username  string   `json:"username"`
-	Password  string   `json:"password"`
+	Address      string   `json:"address"`
+	Addresses    []string `json:"addresses,omitempty"`
+	Username     string   `json:"username"`
+	Password     string   `json:"password"`
+	QuotaKey     string   `json:"quota_key,omitempty"`
+	RefreshAfter float64  `json:"refresh_after,omitempty"`
+}
+
+func (c *seededTURNConfig) credentials() *proxy.TURNCreds {
+	if c == nil || c.Address == "" {
+		return nil
+	}
+	creds := &proxy.TURNCreds{Address: c.Address, Addresses: c.Addresses, Username: c.Username, Password: c.Password, QuotaKey: c.QuotaKey}
+	if c.RefreshAfter > 0 {
+		creds.RefreshAfter = time.UnixMilli(int64(c.RefreshAfter * 1000))
+	}
+	return creds
 }
 
 // ProxyConfig is the JSON config passed from Swift.
@@ -409,12 +422,7 @@ func VBridgeWGStartVKBootstrap(proxyConfigJSON *C.char) C.int32_t {
 	// Seeded TURN creds from main app's pre-bootstrap captcha flow (optional).
 	var seededTURN *proxy.TURNCreds
 	if pcfg.SeededTURN != nil && pcfg.SeededTURN.Address != "" {
-		seededTURN = &proxy.TURNCreds{
-			Username:  pcfg.SeededTURN.Username,
-			Password:  pcfg.SeededTURN.Password,
-			Address:   pcfg.SeededTURN.Address,
-			Addresses: pcfg.SeededTURN.Addresses,
-		}
+		seededTURN = pcfg.SeededTURN.credentials()
 		log.Printf("VBridgeWGStartVKBootstrap: using pre-fetched TURN creds (addr=%s)", seededTURN.Address)
 	}
 
@@ -1100,6 +1108,12 @@ func VBridgeWGProbeVKCreds(linkID, vkHostIPsJSON, savedSID, savedKey, savedToken
 		resp["turn_addresses"] = creds.Addresses
 		resp["turn_username"] = creds.Username
 		resp["turn_password"] = creds.Password
+		if creds.QuotaKey != "" {
+			resp["quota_key"] = creds.QuotaKey
+		}
+		if !creds.RefreshAfter.IsZero() {
+			resp["refresh_after"] = float64(creds.RefreshAfter.UnixMilli()) / 1000
+		}
 	}
 
 	out, mErr := json.Marshal(resp)

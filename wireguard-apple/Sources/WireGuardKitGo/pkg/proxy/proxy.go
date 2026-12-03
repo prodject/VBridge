@@ -408,9 +408,9 @@ func NewProxy(cfg Config) *Proxy {
 		cfg.CredCacheMode = VKCredentialCacheMode()
 		cfg.CredCachePath = "" // Old address-based slots cannot represent per-call quotas.
 		cfg.NumConns = VKAccountWorkerLimit(cfg.NumConns)
-		// A seed carries only one address, and could duplicate a disk slot
-		// for the same account/relay. Cookie slots mint/refresh explicitly.
-		cfg.SeededTURN = nil
+		// Keep the app's authenticated preflight, including its call quota.
+		// Re-minting here repeats VK login inside the constrained extension.
+		cfg.SeededTURN = VKAccountSeed(cfg.SeededTURN)
 	}
 
 	if cfg.NumConns <= 0 {

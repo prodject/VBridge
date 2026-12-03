@@ -1505,7 +1505,9 @@ struct ContentView: View {
                     let override = SeededTURNCredentials(
                         address: "\(profile.turnHost):\(profile.turnPort)",
                         username: creds.username,
-                        password: creds.password
+                        password: creds.password,
+                        quotaKey: creds.quotaKey,
+                        refreshAfter: creds.refreshAfter
                     )
                     SharedLogger.info("\(transportName) pre-bootstrap: TURN override active, using \(override.address)")
                     return override
@@ -1619,7 +1621,9 @@ struct ContentView: View {
                     address: dict["turn_address"] as? String ?? "",
                     username: dict["turn_username"] as? String ?? "",
                     password: dict["turn_password"] as? String ?? "",
-                    addresses: dict["turn_addresses"] as? [String]
+                    addresses: dict["turn_addresses"] as? [String],
+                    quotaKey: dict["quota_key"] as? String,
+                    refreshAfter: dict["refresh_after"] as? Double
                 )
                 guard !creds.address.isEmpty, !creds.username.isEmpty, !creds.password.isEmpty else {
                     return .error("probe returned empty TURN credentials")

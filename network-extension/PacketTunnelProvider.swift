@@ -1169,12 +1169,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
            let address = seededTURN["address"] as? String, !address.isEmpty,
            let username = seededTURN["username"] as? String, !username.isEmpty,
            let password = seededTURN["password"] as? String, !password.isEmpty {
-            payload["seeded_turn"] = [
+            var seedPayload: [String: Any] = [
                 "address": address,
                 "addresses": seededTURN["addresses"] as? [String] ?? [address],
                 "username": username,
                 "password": password
             ]
+            if let quotaKey = seededTURN["quota_key"] as? String { seedPayload["quota_key"] = quotaKey }
+            if let refreshAfter = seededTURN["refresh_after"] as? Double { seedPayload["refresh_after"] = refreshAfter }
+            payload["seeded_turn"] = seedPayload
         }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
