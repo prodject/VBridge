@@ -20,6 +20,8 @@ enum BypassTunnelPreference {
 @MainActor
 enum BypassTunnelControl {
     private static var busy = false
+    private static var reconnectUntil = Date.distantPast
+    static var isReconnecting: Bool { Date() < reconnectUntil }
 
     static func disconnect() async throws {
         guard let manager = try await currentManager() else { throw failure("The VPN profile is unavailable.") }
@@ -55,11 +57,39 @@ enum BypassTunnelControl {
         let providerID = bundles.compactMap { Bundle(url: $0) }.first {
             ($0.infoDictionary?["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String == "com.apple.networkextension.packet-tunnel"
         }?.bundleIdentifier
-        guard let providerID else { throw failure("The VPN extension is unavailable.") }
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-        return managers.first {
-            ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID
+        let matching = managers.filter {
+            guard let config = $0.protocolConfiguration as? NETunnelProviderProtocol else { return false }
+            if let providerID { return config.providerBundleIdentifier == providerID }
+            // LiveActivityIntent can be hosted without the containing app's
+            // PlugIns directory. Identify only our saved control configuration.
+            return config.providerConfiguration?[ProviderControlChannel.tokenKey] is String
         }
+        return matching.first { $0.connection.status == .connected || $0.connection.status == .reasserting }
+            ?? matching.first
+    }
+
+    static func reconnect() async throws {
+        guard !busy else { throw failure("A VPN control operation is already in progress.") }
+        busy = true
+        reconnectUntil = Date().addingTimeInterval(20)
+        defer { busy = false; reconnectUntil = Date().addingTimeInterval(3) }
+        guard let manager = try await currentManager() else { throw failure("The VPN profile is unavailable.") }
+        manager.connection.stopVPNTunnel()
+        let deadline = Date().addingTimeInterval(15)
+        while manager.connection.status != .disconnected && manager.connection.status != .invalid {
+            guard Date() < deadline else { throw failure("The VPN did not finish disconnecting. Try reconnecting again.") }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        if let config = manager.protocolConfiguration as? NETunnelProviderProtocol {
+            config.providerConfiguration?["bypassVPNTunnel"] = BypassTunnelPreference.enabled
+            manager.protocolConfiguration = config
+            try await manager.saveToPreferences()
+            try await manager.loadFromPreferences()
+        }
+        // The extension owns the latest VK/DION authorization in Keychain.
+        // Restart the saved profile directly, without a foreground-view action.
+        try manager.connection.startVPNTunnel()
     }
 
     private static func apply(_ enabled: Bool, manager: NETunnelProviderManager?) async throws {
@@ -74,7 +104,7 @@ enum BypassTunnelControl {
                     throw failure("The VPN session is unavailable.")
                 }
                 let data = try JSONSerialization.data(withJSONObject: ["command": "set_bypass", "enabled": enabled])
-                let reply = try await send(data, to: session)
+                let reply = try await send(data, to: session, configuration: (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:])
                 guard let result = try JSONSerialization.jsonObject(with: reply) as? [String: Any] else {
                     throw failure("The VPN extension returned an invalid routing confirmation.")
                 }
@@ -109,34 +139,11 @@ enum BypassTunnelControl {
 #endif
     }
 
-    private final class Reply {
-        var continuation: CheckedContinuation<Data, Error>?
-        func finish(_ result: Result<Data, Error>) {
-            continuation?.resume(with: result)
-            continuation = nil
-        }
-    }
-
-    private static func send(_ data: Data, to session: NETunnelProviderSession) async throws -> Data {
-        let reply = Reply()
-        return try await withCheckedThrowingContinuation { continuation in
-            reply.continuation = continuation
-            let timeout = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-                guard !Task.isCancelled else { return }
-                reply.finish(.failure(failure("The VPN extension did not respond. Check routing before retrying.")))
-            }
-            do {
-                try session.sendProviderMessage(data) { response in
-                    Task { @MainActor in
-                        timeout.cancel()
-                        if let response { reply.finish(.success(response)) }
-                        else { reply.finish(.failure(failure("The VPN extension returned no routing confirmation."))) }
-                    }
-                }
-            } catch {
-                timeout.cancel()
-                reply.finish(.failure(error))
+    private static func send(_ data: Data, to session: NETunnelProviderSession, configuration: [String: Any]) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            ProviderControlChannel.send(data, session: session, configuration: configuration) { response in
+                if let response { continuation.resume(returning: response) }
+                else { continuation.resume(throwing: failure("The VPN extension did not respond. Reconnect and try again.")) }
             }
         }
     }

@@ -466,6 +466,7 @@ struct ContentView: View {
     @State private var tunnelReconnectTask: Task<Void, Never>?
     @State private var tunnelReconnectAttempts = 0
     @State private var runtimeTelemetryRequestID: UUID?
+    @State private var lastDIONCallURL: String?
     @State private var speedTestTask: Task<Void, Never>?
     @State private var speedTestDebounceTask: Task<Void, Never>?
     @State private var lastSpeedMeasurementActiveConnections: Int?
@@ -1854,6 +1855,7 @@ struct ContentView: View {
         }()
         SharedLogger.info("VPN status: \(statusName)")
         runtimeTelemetryRequestID = nil
+        if newStatus == .disconnected || newStatus == .invalid { lastDIONCallURL = nil }
         withAnimation { vpnStatus = newStatus }
         refreshConnectionProgress()
         syncLiveActivityState(for: newStatus)
@@ -1887,6 +1889,11 @@ struct ContentView: View {
                 connectTunnel(using: profile, resetCaptchaRecoveryState: false)
                 return
             }
+        } else if newStatus == .disconnected, BypassTunnelControl.isReconnecting {
+            // Live Activity controls restart the saved manager directly.
+            // Do not race that restart with the UI's crash recovery path.
+            stopTunnelHealthMonitoring()
+            cancelTunnelReconnect()
         } else if newStatus == .disconnected,
                   previousStatus == .connecting || previousStatus == .reasserting || previousStatus == .connected {
             handleCaptchaRecoveryIfNeeded()
@@ -2077,33 +2084,34 @@ struct ContentView: View {
     private func refreshRuntimeTelemetry() {
         guard runtimeTelemetryRequestID == nil,
               vpnStatus == .connected || vpnStatus == .reasserting,
-              let session = tunnelManagerStore.manager?.connection as? NETunnelProviderSession else { return }
+              let manager = tunnelManagerStore.manager,
+              let session = manager.connection as? NETunnelProviderSession,
+              let configuration = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration,
+              let data = try? JSONSerialization.data(withJSONObject: ["command": "get_runtime_status"]) else { return }
         let requestID = UUID()
         runtimeTelemetryRequestID = requestID
-        // NetworkExtension messages do not require a shared App Group.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            if runtimeTelemetryRequestID == requestID { runtimeTelemetryRequestID = nil }
-        }
-        do {
-            let data = try JSONSerialization.data(withJSONObject: ["command": "get_runtime_status"])
-            try session.sendProviderMessage(data) { response in
-                Task { @MainActor in
-                    guard runtimeTelemetryRequestID == requestID else { return }
-                    runtimeTelemetryRequestID = nil
-                    guard vpnStatus == .connected || vpnStatus == .reasserting,
-                          session.status == .connected || session.status == .reasserting,
-                          let response,
-                          let stats = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any],
-                          let active = (stats["active_workers"] ?? stats["active_conns"]) as? Int else { return }
-                    let target = (stats["target_workers"] as? Int).flatMap { $0 > 0 ? $0 : nil }
-                        ?? store.selectedProfile.map(effectiveConnectionTarget(for:)) ?? 1
-                    VBridgeLiveActivityStore.publishConnectionTelemetry(active: max(active, 0), total: target)
-                    VBridgeLiveActivityStore.update(bypassEnabled: stats["bypass_enabled"] as? Bool,
-                                                   trustedWiFiActive: stats["trusted_wifi_active"] as? Bool)
-                    refreshConnectionProgress()
-                }
+        // Fall back to the authenticated loopback channel if system messaging
+        // is unavailable in this re-signed build. Neither needs an App Group.
+        ProviderControlChannel.send(data, session: session, configuration: configuration) { response in
+            guard runtimeTelemetryRequestID == requestID else { return }
+            runtimeTelemetryRequestID = nil
+            guard vpnStatus == .connected || vpnStatus == .reasserting,
+                  session.status == .connected || session.status == .reasserting,
+                  let response,
+                  let stats = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any],
+                  let active = (stats["active_workers"] ?? stats["active_conns"]) as? Int else { return }
+            let target = (stats["target_workers"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+                ?? store.selectedProfile.map(effectiveConnectionTarget(for:)) ?? 1
+            VBridgeLiveActivityStore.publishConnectionTelemetry(active: max(active, 0), total: target)
+            VBridgeLiveActivityStore.update(bypassEnabled: stats["bypass_enabled"] as? Bool,
+                                           trustedWiFiActive: stats["trusted_wifi_active"] as? Bool)
+            if let callURL = stats["call_url"] as? String, callURL != lastDIONCallURL,
+               let url = URL(string: callURL), url.scheme == "https", url.host == "dion.vc", url.path.hasPrefix("/event/") {
+                lastDIONCallURL = callURL
+                SharedLogger.info("Using DION Call, URL Call: \(callURL)")
             }
-        } catch { runtimeTelemetryRequestID = nil }
+            refreshConnectionProgress()
+        }
     }
 
     private func refreshConnectionProgress() {

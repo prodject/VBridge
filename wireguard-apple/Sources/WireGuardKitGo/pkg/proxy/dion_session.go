@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +84,25 @@ func newDIONSession(parent context.Context, link string, c *dionConnector, maxAg
 }
 
 func (s *DIONSession) Close() { s.cancel() }
+
+// CallURL exposes only the share link, never the creator/guest credentials.
+func (s *DIONSession) CallURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.room == nil {
+		return ""
+	}
+	return s.room.callURL()
+}
+
+func (r *dionRoom) callURL() string {
+	room := r.slug
+	if room == "" {
+		room = r.id
+	}
+	return "https://dion.vc/event/" + url.PathEscape(room)
+}
+
 
 // CheckDeadline also runs on wake/path changes: wall UTC deadlines survive
 // process suspension and do not gain extra lifetime from a paused Go timer.
@@ -177,6 +197,7 @@ func (s *DIONSession) initializeRoom(room *dionRoom) error {
 	}
 	room.ctx, room.cancel = context.WithCancel(s.ctx)
 	room.onSignalLost = func() { s.reconnectSignaling(room) }
+	log.Printf("Using DION Call, URL Call: %s; next renewal in %s", room.callURL(), time.Until(room.deadline).Round(time.Second))
 	return nil
 }
 

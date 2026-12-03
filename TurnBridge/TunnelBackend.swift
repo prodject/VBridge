@@ -376,6 +376,10 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
             SharedLogger.info("CSQTT start config: vkLinkLen=\(configuration.vkLink.count), passwordSet=\(!configuration.csqttPassword.isEmpty), webPort=\(configuration.csqttWebPort ?? 0), clientTagLen=\(configuration.csqttClientTag.count), deviceIDLen=\(configuration.csqttDeviceID.count), extraThreads=\(configuration.csqttExtraThreads), masking=\(configuration.csqttUseMasking)")
         }
 
+        if configuration.vkLink == "dion:auto" || configuration.vkLink.hasPrefix("dion://") {
+            SharedLogger.info("Using DION Call; the call URL will be reported when the room is ready")
+        }
+
         let currentAppBundleId = Bundle.main.bundleIdentifier ?? "com.prodject.vbridge"
         let providerBundleIdentifier = VBridgeTunnelManagerStore.providerBundleIdentifier
         SharedLogger.debug("Packet tunnel provider id: app=\(currentAppBundleId), provider=\(providerBundleIdentifier)")
@@ -398,6 +402,8 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                 from: configuration.seededTURN?.address ?? configuration.peerAddr
             )
             protocolConfiguration.providerConfiguration = configuration.providerConfiguration
+            protocolConfiguration.providerConfiguration?[ProviderControlChannel.portKey] = Int.random(in: 49152...65535)
+            protocolConfiguration.providerConfiguration?[ProviderControlChannel.tokenKey] = UUID().uuidString + UUID().uuidString
             protocolConfiguration.providerConfiguration?["bypassVPNTunnel"] = BypassTunnelPreference.enabled
 
             let defaults = UserDefaults.standard

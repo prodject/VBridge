@@ -220,6 +220,7 @@ private let vbridgeGoLoggerCallback: @convention(c) (Int32, UnsafePointer<CChar>
 }
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
+    private let controlServer = ProviderControlChannel.Server()
     private var vbridgeTunnelHandle: Int32 = -1
     private var activeTransportMode = "wg"
     private var pathMonitor: Network.NWPathMonitor?
@@ -668,6 +669,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             if error == nil {
                 DispatchQueue.main.async {
+                    if let configuration = (self.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration {
+                        do {
+                            try self.controlServer.start(configuration: configuration) { [weak self] message, reply in
+                                guard let self else { reply(nil); return }
+                                self.handleAppMessage(message, completionHandler: reply)
+                            }
+                        } catch {
+                            SharedLogger.warning("Local provider control channel could not start: \(error.localizedDescription)", source: .tunnel)
+                        }
+                    }
                     self.startConnectionTelemetry()
                     self.configureTrustedWiFiFlow()
                 }
@@ -966,7 +977,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             } else {
                 SharedLogger.info("TURN server IP: \(turnServerIP)", source: .tunnel)
             }
-            self.activeTunnelRemoteAddress = turnServerIP.isEmpty ? "10.0.0.1" : turnServerIP
+            // NE requires a numeric address, while DION TURN endpoints can
+            // be DNS names. This is the virtual tunnel's remote label; actual
+            // relay dialing/routing remains owned by the Go transport.
+            self.activeTunnelRemoteAddress = (IPv4Address(turnServerIP) != nil || IPv6Address(turnServerIP) != nil)
+                ? turnServerIP : "10.0.0.1"
 
             if isWDTT {
                 SharedLogger.info("WDTT waiting for WRAP-A GETCONF provision", source: .tunnel)
@@ -1582,6 +1597,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         SharedLogger.info("Stopping tunnel (reason: \(reason.rawValue))", source: .tunnel)
         stopPathMonitoring()
         DispatchQueue.main.async {
+            self.controlServer.stop()
             self.trustedWiFiFlowMonitor.stop()
             self.connectionTelemetryTimer?.cancel()
             self.connectionTelemetryTimer = nil

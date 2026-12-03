@@ -51,6 +51,21 @@ its renewed tokens in a root-owned 0600 file. Signing out revokes the local
 binding and stops its active VPN session. Android's account authorization UI is
 not yet available; automatic DION creation there returns a sign-in error.
 The original VK calls/token remain on this device for switching back.
+
+Apple CSQTT/WDTT accept DION relays advertised by DNS name; the virtual tunnel's
+remote address remains numeric as required by NetworkExtension. Runtime status
+reports the real worker count and current DION call URL. App logs print
+`Using DION Call, URL Call: https://dion.vc/event/...` when a room becomes available
+and when rotation replaces it. The URL is a share link; access/refresh tokens
+are never included.
+
+For re-signed Apple builds where system provider messages return no response,
+runtime telemetry and Bypass use an authenticated TCP channel bound only to
+127.0.0.1. Its random port and per-start secret are saved with the VPN profile;
+it accepts only runtime-status and bypass requests and stops with the tunnel.
+Live Activity Reconnect restarts the saved VPN manager directly, using the
+extension's latest Keychain session, without depending on a foreground view.
+
 Apple and Android clients share the Go connector. DION never falls back to
 VK login, captcha or VK credential caches.
 

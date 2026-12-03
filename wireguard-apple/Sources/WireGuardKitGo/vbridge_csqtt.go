@@ -45,6 +45,7 @@ type csqttProvision struct {
 }
 
 type csqttStats struct {
+	CallURL         string `json:"call_url,omitempty"`
 	ActiveWorkers   int32  `json:"active_workers"`
 	TotalBytesUp    int64  `json:"total_bytes_up"`
 	TotalBytesDown  int64  `json:"total_bytes_down"`
@@ -500,6 +501,9 @@ func (r *csqttRuntime) Stats() csqttStats {
 	engine := r.engine
 	r.mu.Unlock()
 	stats := csqttStats{Generation: "2.5", TargetWorkers: r.workerCount, DroppedDownlink: r.droppedDown.Load()}
+	if r.dion != nil {
+		stats.CallURL = r.dion.CallURL()
+	}
 	if engine != nil {
 		s := engine.Stats()
 		stats.ActiveWorkers = int32(s.Live)

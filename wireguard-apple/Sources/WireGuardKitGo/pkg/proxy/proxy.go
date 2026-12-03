@@ -124,6 +124,7 @@ type Config struct {
 
 // Stats holds live tunnel statistics.
 type Stats struct {
+	CallURL           string  `json:"call_url,omitempty"`
 	TxBytes           int64   `json:"tx_bytes"`
 	RxBytes           int64   `json:"rx_bytes"`
 	ActiveConns       int32   `json:"active_conns"`
@@ -1680,6 +1681,14 @@ func (p *Proxy) ReceivePacketUntil(done <-chan struct{}, buf []byte) (int, error
 	}
 }
 
+// DIONCallURL reports the current room without exposing account tokens.
+func (p *Proxy) DIONCallURL() string {
+	if p.dion != nil {
+		return p.dion.CallURL()
+	}
+	return ""
+}
+
 // GetStats returns current tunnel statistics.
 func (p *Proxy) GetStats() Stats {
 	var captchaURL string
@@ -1692,6 +1701,7 @@ func (p *Proxy) GetStats() Stats {
 	}
 	poolFresh, poolWithCreds, poolSize := p.credPool.snapshotSize()
 	return Stats{
+		CallURL:           p.DIONCallURL(),
 		TxBytes:           p.txBytes.Load(),
 		RxBytes:           p.rxBytes.Load(),
 		ActiveConns:       p.activeConns.Load(),

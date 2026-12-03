@@ -77,7 +77,7 @@ struct ReconnectVBridgeLiveActivityIntent: LiveActivityIntent {
     static var isDiscoverable = false
     static var openAppWhenRun = true
     func perform() async throws -> some IntentResult {
-        await MainActor.run { PendingShortcutActionStore.store(.reconnect) }
+        try await BypassTunnelControl.reconnect()
         return .result()
     }
 }
