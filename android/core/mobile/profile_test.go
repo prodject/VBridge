@@ -98,3 +98,16 @@ func TestRelayQuotaIsNotMultipliedByDuplicateAddresses(t *testing.T) {
 		release()
 	}
 }
+
+func TestDIONProfileRoundTrip(t *testing.T) {
+	raw := `{"name":"DION","host":"vpn.example.com","port":46000,"password":"private","hashes":["abcdefghijklmnop"],"workers":3,"useDION":true,"cookie":"must-not-export"}`
+	result, err := ImportProfile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p profile
+	if json.Unmarshal([]byte(result), &p) != nil || !p.UseDION || p.Hashes[0] != "abcdefghijklmnop" || p.Cookie != "" {
+		t.Fatal("DION/VK state lost in profile import")
+	}
+
+}

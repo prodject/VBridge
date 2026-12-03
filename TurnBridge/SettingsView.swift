@@ -54,12 +54,14 @@ struct SettingsView: View {
             Section(header: Text("Proxy Settings")) {
                 if profile.transportMode != .wdtt && profile.transportMode != .csqtt {
                     TextField("VK Call URL or Hash", text: binding(\.vkLink))
+                        .disabled(profile.useDION)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                 }
 
                 if profile.transportMode == .csqtt {
                     TextField("VK Call URL or Hash", text: binding(\.vkLink))
+                        .disabled(profile.useDION)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                 }
@@ -137,6 +139,7 @@ struct SettingsView: View {
             if profile.transportMode == .wdtt {
                 Section(header: Text("WDTT")) {
                     TextField("VK Call URL or Hash", text: binding(\.vkLink))
+                        .disabled(profile.useDION)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 
@@ -180,7 +183,7 @@ struct SettingsView: View {
                         .disableAutocorrection(true)
 
                     if profile.csqttHasAccessToken {
-                        Text("VK access token saved. It is checked and used to create a call before connecting. If rejected, import a new link or sign in to VK.")
+                        Text(profile.useDION ? "VK access token retained for switching back. DION joins anonymously without using it." : "VK access token saved. It is checked and used to create a call before connecting. If rejected, import a new link or sign in to VK.")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -198,6 +201,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Get VK Call URL", systemImage: "phone.badge.plus")
                     }
+                    .disabled(profile.useDION)
 
                     if let vkCallCreatorStatus, !vkCallCreatorStatus.isEmpty {
                         Text(vkCallCreatorStatus)
@@ -211,16 +215,26 @@ struct SettingsView: View {
                 }
             }
 
+            Section(header: Text("DION Call")) {
+                Toggle("DION call", isOn: binding(\.useDION))
+                if profile.useDION {
+                    Text("Creates a new anonymous DION call with a random guest name when connecting. No call link is needed. The VPN reconnects through a fresh call before the guest session expires, within 55 minutes.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
             if profile.transportMode != .wdtt && profile.transportMode != .csqtt {
                 Section(header: Text("Advanced Proxy")) {
                     Toggle(isOn: binding(\.useUdp)) {
                         VStack(alignment: .leading) {
                             Text("Use UDP")
-                            Text("TCP is the stable default. Enable UDP only when the network requires it.")
+                            Text(profile.useDION ? "DION uses the UDP/TCP transport advertised by its TURN server." : "TCP is the stable default. Enable UDP only when the network requires it.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
                     }
+                    .disabled(profile.useDION)
 
                     TextField("TURN Host Override", text: binding(\.turnHost))
                         .autocapitalization(.none)
@@ -444,7 +458,7 @@ struct SettingsView: View {
     }
 
     private func generateQuickImportLink() {
-        if profile.transportMode == .csqtt {
+        if profile.transportMode == .csqtt && !profile.useDION {
             do {
                 let token = try CSQTTTokenStore.load(for: profile.id)
                 UIPasteboard.general.string = try CSQTTProfileImport.export(profile, token: token)
@@ -460,6 +474,7 @@ struct SettingsView: View {
             "name": profile.name,
             "mode": profile.transportMode.rawValue,
             "turn": profile.vkLink,
+            "useDION": profile.useDION,
             "peer": profile.peerAddr,
             "listen": profile.listenAddr,
             "n": profile.nValue,
@@ -479,6 +494,7 @@ struct SettingsView: View {
             "dnsPrimary": profile.dnsPrimary,
             "dnsSecondary": profile.dnsSecondary,
             "csqttPassword": profile.csqttPassword,
+            "csqttVersion": 25,
             "csqttClientTag": profile.csqttClientTag,
             "csqttDeviceID": profile.csqttDeviceID,
             "csqttExtraThreads": profile.csqttExtraThreads,

@@ -90,3 +90,46 @@ func TestSelectTurnAddressCyclesThroughURLs(t *testing.T) {
 		t.Fatalf("unexpected second turn URL: %q", got)
 	}
 }
+
+func TestDIONCredentialMetadataSurvivesLegacyPool(t *testing.T) {
+	now := time.Now()
+	c := &turnCred{user: "opaque", transport: "udp", refreshAfter: now.Add(time.Minute), fetchedAt: now, lifetime: 5 * time.Minute}
+	copy := cloneTurnCred(c)
+	if !copy.useUDP(false) || !copy.refreshAfter.Equal(c.refreshAfter) || !csqttCredFresh(copy) {
+		t.Fatal("DION metadata lost in legacy/CSQTT pool")
+	}
+	copy.refreshAfter = now.Add(-time.Second)
+	if csqttCredFresh(copy) || !shouldRefreshCachedCreds([]*turnCred{copy}) {
+		t.Fatal("DION deadline failed to invalidate cached credential")
+	}
+	if (&turnCred{}).useUDP(false) || !(&turnCred{}).useUDP(true) {
+		t.Fatal("legacy VK transport preference changed")
+	}
+}
+
+func TestDIONAutomaticMarkerAndRevokedCredential(t *testing.T) {
+	hashes := ParseHashes("dion:auto")
+	if len(hashes) != 1 || hashes[0] != "dion:auto" {
+		t.Fatal("automatic DION marker was parsed as a VK hash")
+	}
+	revoked := make(chan struct{})
+	c := &turnCred{user: "opaque", invalidated: revoked, refreshAfter: time.Now().Add(time.Hour), fetchedAt: time.Now(), lifetime: time.Hour}
+	if !csqttCredFresh(c) {
+		t.Fatal("fresh DION call rejected")
+	}
+	close(revoked)
+	if csqttCredFresh(c) || !shouldRefreshCachedCreds([]*turnCred{c}) {
+		t.Fatal("old call credential survived rotation")
+	}
+}
+
+func TestDIONCSQTTDoesNotUseVKSeed(t *testing.T) {
+	r, err := newCSQTTRuntime(ProxyConfig{VKLink: "dion:auto", PeerAddr: "127.0.0.1:46000", CSQTTPassword: "p", NumConns: 3, SeededTURN: &seededTURNConfig{Address: "127.0.0.1:19302", Username: "old-vk", Password: "old-p"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Stop()
+	if r.dion == nil || len(r.creds.addresses()) != 0 {
+		t.Fatal("DION CSQTT bootstrapped from a VK seed")
+	}
+}

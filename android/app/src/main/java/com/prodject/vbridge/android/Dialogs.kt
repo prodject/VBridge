@@ -41,6 +41,7 @@ import org.json.JSONObject
     var showPassword by remember { mutableStateOf(false) }
     var hashes by remember(config) { mutableStateOf((config.optJSONArray("hashes") ?: JSONArray()).let { (0 until it.length()).joinToString("\n") { i -> it.getString(i) } }) }
     var workers by remember(config) { mutableFloatStateOf(config.optInt("workers", 20).toFloat()) }
+    var useDION by remember(config) { mutableStateOf(config.optBoolean("useDION")) }
     val token = config.optString("token")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.fillMaxHeight(0.94f)) {
@@ -59,15 +60,22 @@ import org.json.JSONObject
                 visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) { Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Показать или скрыть пароль") } })
             if (token.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
-                Text("У клиента есть токен VK. Звонок будет подготовлен автоматически.", Modifier.padding(14.dp), fontSize = 12.sp)
+                Text(if (useDION) "Токен VK сохранён для обратного переключения. Сейчас используется DION." else "У клиента есть токен VK. Звонок будет подготовлен автоматически.", Modifier.padding(14.dp), fontSize = 12.sp)
             } else OutlinedTextField(hashes, { if (it.length <= 6144) hashes = it }, label = { Text("Ссылка на звонок VK или хеш") },
-                supportingText = { Text("Несколько звонков — по одному на строку. Если ссылки пока нет, добавьте её перед подключением.") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+                supportingText = { Text(if (useDION) "Сохранены для режима VK. Для DION ссылка не нужна." else "Несколько звонков — по одному на строку. Если ссылки пока нет, добавьте её перед подключением.") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("DION call")
+                Switch(checked = useDION, onCheckedChange = { useDION = it })
+            }
+            if (useDION) Text("При подключении автоматически создаётся анонимный звонок DION со случайным именем. VPN переподключается с новым звонком до истечения гостевой сессии, не позднее чем через 55 минут. Ссылка не нужна.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Параллельные потоки", fontSize = 14.sp); Text(workers.toInt().toString(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
             Slider(value = workers, onValueChange = { workers = it.toInt().toFloat() }, valueRange = 3f..100f, steps = 96)
             Text("Сервер может уменьшить число потоков. Дополнительные потоки требуют свободной TURN-квоты и не всегда повышают скорость.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = {
                 val result = JSONObject().put("name", name).put("host", host).put("port", port.toIntOrNull() ?: 0).put("password", password).put("workers", workers.toInt())
+                result.put("useDION", useDION)
                 if (token.isNotEmpty()) result.put("token", token)
                 else result.put("hashes", JSONArray(hashes.split(Regex("[\\s,]+" )).map { it.trim() }.filter { it.isNotBlank() }))
                 onSave(result)

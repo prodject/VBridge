@@ -321,6 +321,11 @@ func (s *helperServer) stopLocked() {
 }
 
 func startTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activeTunnel, error) {
+	if proxy.IsDIONLink(cfg.VKLink) {
+		cfg.UseVKCookieAuth = false
+		cfg.VKCookieHeader = ""
+		cfg.VKCookieExpiry = 0
+	}
 	if cfg.UseVKCookieAuth && (strings.TrimSpace(cfg.VKCookieHeader) == "" || cfg.VKCookieExpiry <= float64(time.Now().Unix())) {
 		return nil, proxy.ErrVKCookieRejected
 	}

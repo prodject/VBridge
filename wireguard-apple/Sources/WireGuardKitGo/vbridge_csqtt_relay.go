@@ -56,7 +56,7 @@ func (r *csqttRuntime) dialRelay(ctx context.Context, workerID int) (net.PacketC
 	// App Group, disk cache, or another VK request during bootstrap.
 	cred, release, err := r.creds.acquire(ctx, workerID, r.hashes[(workerID-1)%len(r.hashes)])
 	if err != nil {
-		if reason := proxy.VKCookieAuthError(); reason != "" {
+		if reason := proxy.VKCookieAuthError(); !proxy.IsDIONLink(r.config.VKLink) && reason != "" {
 			r.setFatalError(fmt.Errorf("%s", reason))
 		}
 		return nil, nil, nil, fmt.Errorf("csqtt 2.5: TURN credentials: %w", err)
@@ -66,7 +66,7 @@ func (r *csqttRuntime) dialRelay(ctx context.Context, workerID int) (net.PacketC
 		release()
 		return nil, nil, nil, err
 	}
-	conn, err := dialCSQTTRelay(ctx, address, cred.user, cred.pass, r.peerAddr, r.config.UseUDP)
+	conn, err := dialCSQTTRelay(ctx, address, cred.user, cred.pass, r.peerAddr, cred.useUDP(r.config.UseUDP))
 	if err != nil {
 		release()
 		return nil, nil, nil, err

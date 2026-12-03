@@ -37,6 +37,7 @@ import (
     "unsafe"
     "strings"
 
+    "github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
     "github.com/cbeuw/connutil"
     "github.com/google/uuid"
     "github.com/pion/dtls/v3"
@@ -69,6 +70,12 @@ const (
 )
 
 type proxyRuntimeState struct {
+    sessMu sync.Mutex
+    sessCtx context.Context
+    sessCancel context.CancelFunc
+    sessWG *sync.WaitGroup
+    listenConn net.PacketConn
+    dion *proxy.DIONSession
     ctx            context.Context
     peer           *net.UDPAddr
     params         *turnParams
@@ -159,13 +166,43 @@ func spawnProxyWorkerPair(rt *proxyRuntimeState, signalReady bool) {
         okchan = rt.readyChan
     }
 
+    rt.sessMu.Lock()
+    sessionCtx,sessionWG:=rt.sessCtx,rt.sessWG
+    if sessionCtx==nil { sessionCtx=rt.ctx }
+    if sessionWG!=nil { sessionWG.Add(2) }
+    rt.sessMu.Unlock()
     rt.wg.Go(func() {
-        oneDtlsConnectionLoop(rt.ctx, rt.peer, rt.listenConnChan, rt.connchan, okchan)
+        if sessionWG!=nil { defer sessionWG.Done() }
+        oneDtlsConnectionLoop(sessionCtx, rt.peer, rt.listenConnChan, rt.connchan, okchan)
     })
     rt.wg.Go(func() {
-        oneTurnConnectionLoop(rt.ctx, rt.params, rt.peer, rt.connchan, rt.tick)
+        if sessionWG!=nil { defer sessionWG.Done() }
+        oneTurnConnectionLoop(sessionCtx, rt.params, rt.peer, rt.connchan, rt.tick)
     })
 	rt.workerCount.Add(1)
+}
+
+func (rt *proxyRuntimeState) reconnectDION() {
+    // Drain both DTLS and TURN halves before resetting the shared listener's
+    // deadlines. Otherwise an old cancelled reader can poison the new path.
+    rt.sessMu.Lock()
+    if rt.ctx.Err()!=nil { rt.sessMu.Unlock(); return }
+    if rt.sessCancel!=nil { rt.sessCancel() }
+    if rt.sessWG!=nil {
+        drained:=make(chan struct{})
+        go func(){rt.sessWG.Wait();close(drained)}()
+        select { case <-rt.ctx.Done(): rt.sessMu.Unlock(); return; case <-drained: }
+    }
+    if rt.listenConn!=nil { _=rt.listenConn.SetDeadline(time.Time{}) }
+    rt.params.resetCreds()
+    rt.sessCtx,rt.sessCancel=context.WithCancel(rt.ctx)
+    rt.sessWG=&sync.WaitGroup{}
+    rt.workerCount.Store(0)
+    rt.sessMu.Unlock()
+    for i:=int32(0);i<atomic.LoadInt32(&rt.targetWorkers);i++ {
+        if rt.ctx.Err()!=nil { return }
+        spawnProxyWorkerPair(rt,false)
+    }
 }
 
 func sleepWithContext(ctx context.Context, delay time.Duration) bool {
@@ -523,10 +560,13 @@ func oneDtlsConnection(ctx context.Context, peer *net.UDPAddr, listenConn net.Pa
 
 	wg := sync.WaitGroup{}
     wg.Add(2)
-    context.AfterFunc(dtlsctx, func() {
+    deadlineDone:=make(chan struct{})
+    stopDeadline:=context.AfterFunc(dtlsctx, func() {
         listenConn.SetDeadline(time.Now())
         dtlsConn.SetDeadline(time.Now())
+        close(deadlineDone)
     })
+    defer func(){if !stopDeadline(){<-deadlineDone}}()
     var addr atomic.Value
     go func() {
         defer wg.Done()
@@ -742,7 +782,8 @@ func oneTurnConnection(ctx context.Context, turnParams *turnParams, peer *net.UD
 	var d net.Dialer
 	ctx1, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if turnParams.udp {
+	if cred.useUDP(turnParams.udp) {
+        if err1:=proxy.BeforeDialUDP(turnServerAddr);err1!=nil { err=err1;return }
 		conn, err2 := net.DialUDP("udp", nil, turnServerUdpAddr) // nolint: noctx
 		if err2 != nil {
 			err = fmt.Errorf("failed to connect to TURN server: %s", err2)
@@ -756,6 +797,7 @@ func oneTurnConnection(ctx context.Context, turnParams *turnParams, peer *net.UD
 		}()
 		turnConn = &connectedUDPConn{conn}
 	} else {
+		d.Control=proxy.DialControl
 		conn, err2 := d.DialContext(ctx1, "tcp", turnServerAddr) // nolint: noctx
 		if err2 != nil {
 			err = fmt.Errorf("failed to connect to TURN server: %s", err2)
@@ -769,6 +811,9 @@ func oneTurnConnection(ctx context.Context, turnParams *turnParams, peer *net.UD
 		}()
 		turnConn = turn.NewSTUNConn(conn)
 	}
+	stopControl:=context.AfterFunc(ctx,func(){_ = turnConn.Close()})
+	defer stopControl()
+	if ctx.Err()!=nil { err=ctx.Err();return }
 	var addrFamily turn.RequestedAddressFamily
 	if peer.IP.To4() != nil {
 		addrFamily = turn.RequestedAddressFamilyIPv4
@@ -928,6 +973,7 @@ func oneDtlsConnectionLoop(ctx context.Context, peer *net.UDPAddr, listenConnCha
 			c := make(chan error)
 			go oneDtlsConnection(ctx, peer, listenConn, connchan, okchan, c)
 			if err := <-c; err != nil {
+                if ctx.Err()!=nil { return }
 				log.Printf("%s", err)
 				if okchan != nil {
 					signalProxyStartFailure()
@@ -981,6 +1027,9 @@ func oneTurnConnectionLoop(ctx context.Context, turnParams *turnParams, peer *ne
 type turnCred struct {
 	user, pass, addr string
 	turnURLs         []string
+	transport        string
+	refreshAfter     time.Time
+	invalidated      <-chan struct{}
 	lifetime         time.Duration
 	fetchedAt        time.Time
 }
@@ -1035,6 +1084,18 @@ func poolCreds(f getCredsFunc, poolSize int) (getCredsFunc, func()) {
 	return getter, reset
 }
 
+func (cred *turnCred) isInvalidated() bool {
+    if cred.invalidated==nil { return false }
+    select { case <-cred.invalidated: return true; default: return false }
+}
+
+func (cred *turnCred) useUDP(fallback bool) bool {
+	if cred.transport != "" {
+		return cred.transport == "udp"
+	}
+	return fallback
+}
+
 func cloneTurnCred(cred *turnCred) *turnCred {
 	if cred == nil {
 		return nil
@@ -1044,6 +1105,10 @@ func cloneTurnCred(cred *turnCred) *turnCred {
 }
 
 func credentialRotateAfter(cred *turnCred) time.Duration {
+	if cred != nil && cred.isInvalidated() { return -time.Second }
+	if cred != nil && !cred.refreshAfter.IsZero() {
+		return cred.refreshAfter.Sub(cred.fetchedAt)
+	}
 	if cred == nil || cred.lifetime <= 0 {
 		return 0
 	}
@@ -1091,6 +1156,10 @@ func ParseHashes(raw string) []string {
     for _, value := range strings.Split(raw, ",") {
         value = strings.TrimSpace(value)
         if value == "" {
+            continue
+        }
+        if proxy.IsDIONLink(value) {
+            result = append(result, value)
             continue
         }
         if idx := strings.Index(value, "join/"); idx != -1 {
@@ -1202,7 +1271,7 @@ func StartProxy(cLink *C.char, cPeerAddr *C.char, cLocalAddr *C.char, cN C.int, 
 
 	host := turnHost
 	port := turnPort
-	if port == "" {
+	if port == "" && !proxy.IsDIONLink(link) {
 		port = "19302"
 	}
 	n := int(cN)
@@ -1254,7 +1323,13 @@ func StartProxy(cLink *C.char, cPeerAddr *C.char, cLocalAddr *C.char, cN C.int, 
         hashes: hashes,
         udp:    udp,
     }
+    var dion *proxy.DIONSession
     pooledCreds, resetCreds := poolCreds(func(ctx context.Context, hash string) (*turnCred, error) {
+        if dion!=nil {
+            c,err:=dion.Credentials(ctx)
+            if err!=nil { return nil,err }
+            return dionTurnCred(c),nil
+        }
         return getCreds(ctx, hash)
     }, identityPoolSize)
     params.getCreds = pooledCreds
@@ -1277,6 +1352,13 @@ func StartProxy(cLink *C.char, cPeerAddr *C.char, cLocalAddr *C.char, cN C.int, 
 	        readyChan:      okchan,
             targetWorkers:  int32(n),
 	    }
+    rt.sessCtx,rt.sessCancel=context.WithCancel(ctx)
+    rt.sessWG=&sync.WaitGroup{}
+    defer rt.sessCancel()
+    if proxy.IsDIONLink(link) {
+        dion=proxy.NewDIONSession(ctx,link,rt.reconnectDION,func(err error){log.Printf("DION: %v",err);signalProxyStartFailure();cancel()})
+        rt.dion=dion
+    }
     setProxyRuntime(rt)
     defer setProxyRuntime(nil)
 
@@ -1287,6 +1369,7 @@ func StartProxy(cLink *C.char, cPeerAddr *C.char, cLocalAddr *C.char, cN C.int, 
 		return
 	}
 
+    rt.listenConn=listenConn
     context.AfterFunc(ctx, func() {
         if closeErr := listenConn.Close(); closeErr != nil {
             log.Printf("Failed to close local connection: %s", closeErr)

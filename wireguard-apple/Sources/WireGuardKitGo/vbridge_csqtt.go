@@ -75,6 +75,7 @@ type csqttRuntime struct {
 	localPort   string
 	workerCount int
 	creds       *csqttCredentialPool
+	dion        *proxy.DIONSession
 	settleDelay time.Duration
 
 	mu          sync.Mutex // engine, setupCancel, pendingWake, TUN and provisioning
@@ -185,13 +186,30 @@ func newCSQTTRuntime(config ProxyConfig) (*csqttRuntime, error) {
 		},
 	}
 	source := getCredsFunc(getVKTurnCredWithFallback)
+	if proxy.IsDIONLink(config.VKLink) {
+		r.dion = proxy.NewDIONSession(ctx, config.VKLink, func() {
+			if r.ctx.Err() != nil {
+				return
+			}
+			r.creds.invalidate()
+			r.OnPathChange()
+			r.WakeHealthCheck()
+		}, r.setFatalError)
+		source = func(ctx context.Context, _ string) (*turnCred, error) {
+			c, err := r.dion.Credentials(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return dionTurnCred(c), nil
+		}
+	}
 	var seed *turnCred
-	if c := config.SeededTURN; c != nil && strings.TrimSpace(c.Address) != "" {
+	if c := config.SeededTURN; !proxy.IsDIONLink(config.VKLink) && c != nil && strings.TrimSpace(c.Address) != "" {
 		seed = &turnCred{user: c.Username, pass: c.Password, addr: c.Address,
 			turnURLs: c.Addresses, lifetime: 10 * time.Minute, fetchedAt: time.Now()}
 		r.settleDelay = csqttSeededSettle
 	}
-	if proxy.VKCookieAuthEnabled() {
+	if !proxy.IsDIONLink(config.VKLink) && proxy.VKCookieAuthEnabled() {
 		// The lease pool owns the active relay set. Reuse the mint slot so
 		// released/expired relays are not permanently reserved by old slots.
 		source = func(ctx context.Context, _ string) (*turnCred, error) {
@@ -286,7 +304,7 @@ func (r *csqttRuntime) run() {
 		}
 		var err error
 		engine, err = r.dial(setupCtx, cfg)
-		if err != nil && proxy.VKCookieAuthError() != "" {
+		if err != nil && !proxy.IsDIONLink(r.config.VKLink) && proxy.VKCookieAuthError() != "" {
 			cancel()
 			r.setFatalError(errors.New(proxy.VKCookieAuthError()))
 			return
@@ -429,6 +447,9 @@ func (r *csqttRuntime) fatalError() error {
 }
 
 func (r *csqttRuntime) WakeHealthCheck() {
+	if r.dion != nil {
+		r.dion.CheckDeadline()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ctx.Err() != nil {
@@ -442,6 +463,9 @@ func (r *csqttRuntime) WakeHealthCheck() {
 }
 
 func (r *csqttRuntime) OnPathChange() {
+	if r.dion != nil {
+		r.dion.CheckDeadline()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ctx.Err() != nil {

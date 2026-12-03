@@ -110,8 +110,8 @@ struct VBridge: App {
             csqttExtraThreads: csqttExtraThreads,
             csqttUseMasking: csqttUseMasking,
             seededTURN: seededTURN,
-            useVKCookieAuth: transportMode != .wg && VKCookieStore.accountAuthEnabled,
-            vkCookieHeader: transportMode != .wg && VKCookieStore.accountAuthEnabled ? VKCookieStore.validHeader() : nil,
+            useVKCookieAuth: !vkLink.lowercased().hasPrefix("dion:") && transportMode != .wg && VKCookieStore.accountAuthEnabled,
+            vkCookieHeader: !vkLink.lowercased().hasPrefix("dion:") && transportMode != .wg && VKCookieStore.accountAuthEnabled ? VKCookieStore.validHeader() : nil,
             vkCookieExpiry: VKCookieStore.load()?.expiry.timeIntervalSince1970
         )
         tunnelBackend.start(configuration, completionHandler: completionHandler)

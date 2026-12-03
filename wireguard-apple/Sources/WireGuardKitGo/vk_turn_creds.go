@@ -39,6 +39,13 @@ type vkBotProfile struct {
 }
 
 func getVKTurnCredWithFallback(ctx context.Context, hash string) (*turnCred, error) {
+	if proxy.IsDIONLink(hash) {
+		c, err := proxy.GetDIONCreds(ctx, hash)
+		if err != nil {
+			return nil, err
+		}
+		return dionTurnCred(c), nil
+	}
 	cred, err := getUniqueVKCreds(ctx, hash, 5)
 	if err == nil {
 		return cred, nil
@@ -531,4 +538,8 @@ func anonymousSessionAuthPayload(deviceID string) string {
 		"format":          {"JSON"},
 		"application_key": {"CGMMEJLGDIHBABABA"},
 	}.Encode()
+}
+
+func dionTurnCred(c *proxy.TURNCreds) *turnCred {
+	return &turnCred{user: c.Username, pass: c.Password, addr: c.Address, turnURLs: c.Addresses, transport: c.Transport, refreshAfter: c.RefreshAfter, invalidated: c.Invalidated, lifetime: 5 * time.Minute, fetchedAt: time.Now()}
 }

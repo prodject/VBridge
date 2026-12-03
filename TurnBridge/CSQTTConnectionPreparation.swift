@@ -15,7 +15,7 @@ enum CSQTTConnectionPreparation {
     static func prepare(_ profile: VPNProfile, loadToken: (UUID) throws -> String?,
                         createCall: (String) async throws -> String) async throws -> VPNProfile {
         try Task.checkCancellation()
-        guard profile.transportMode == .csqtt, profile.csqttHasAccessToken else { return profile }
+        guard !profile.useDION, profile.transportMode == .csqtt, profile.csqttHasAccessToken else { return profile }
         guard let token = try loadToken(profile.id), VKCallsStartAPI.validToken(token) else {
             throw CSQTTAuthorizationError.required
         }

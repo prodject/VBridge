@@ -18,6 +18,9 @@ enum CSQTTProfileImport {
     }
 
     static func export(_ profile: VPNProfile, token: String?) throws -> String {
+        // Native CSQTT 2.5 encodes VK hashes/tokens only. DION profiles use
+        // the explicitly versioned VBridge envelope from SettingsView.
+        guard !profile.useDION else { throw CSQTT25Link.unsupported() }
         guard let endpoint = URLComponents(string: "//" + profile.peerAddr),
               let host = endpoint.host, let port = endpoint.port else { throw CSQTT25Link.unsupported() }
         if profile.csqttHasAccessToken, token == nil { throw CSQTT25Link.unsupported() }

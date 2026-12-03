@@ -41,6 +41,7 @@ type Session struct {
 	down      chan []byte
 	done      chan struct{}
 	pool      *credentialPool
+	dion      *proxy.DIONSession
 	peer      *net.UDPAddr
 	stopOnce  sync.Once
 }
@@ -90,7 +91,7 @@ func (s *Session) run() {
 	boot, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	defer cancel()
 	hashes := s.cfg.Hashes
-	if s.cfg.Token != "" {
+	if !s.cfg.UseDION && s.cfg.Token != "" {
 		s.log("Создаём звонок VK")
 		hash, err := createCall(boot, s.cfg.Token)
 		if err != nil {
@@ -98,6 +99,9 @@ func (s *Session) run() {
 			return
 		}
 		hashes = []string{hash}
+	}
+	if s.cfg.UseDION {
+		hashes = []string{proxy.DIONAutoLink}
 	}
 	if len(hashes) == 0 {
 		s.fail(errors.New("У клиента нет звонка VK. Добавьте ссылку на звонок в настройках клиента"))
@@ -107,7 +111,7 @@ func (s *Session) run() {
 	for i, h := range hashes {
 		links[i] = "https://vk.ru/call/join/" + h
 	}
-	proxy.SetVKCookieAuth(s.cfg.Cookie != "", s.cfg.Cookie, links)
+	proxy.SetVKCookieAuth(!s.cfg.UseDION && s.cfg.Cookie != "", s.cfg.Cookie, links)
 	s.log("Получаем доступ к TURN")
 	peer, err := net.ResolveUDPAddr("udp", net.JoinHostPort(s.cfg.Host, fmt.Sprint(s.cfg.Port)))
 	if err != nil {
@@ -115,7 +119,18 @@ func (s *Session) run() {
 		return
 	}
 	s.peer = peer
+	if s.cfg.UseDION {
+		s.mu.Lock()
+		s.dion = proxy.NewDIONSession(s.ctx, proxy.DIONAutoLink, func() {
+			s.pool.invalidate()
+			s.PathChanged()
+		}, s.fail)
+		s.mu.Unlock()
+	}
 	s.pool = &credentialPool{fetch: func(ctx context.Context, worker int) (*proxy.TURNCreds, error) {
+		if s.cfg.UseDION {
+			return s.dion.Credentials(ctx)
+		}
 		if s.cfg.Cookie != "" {
 			return proxy.VKCookieCredForSlot(ctx, 0, "", "", s.pool.held())
 		}
@@ -198,8 +213,11 @@ func (s *Session) Stats() string {
 }
 func (s *Session) PathChanged() {
 	s.mu.Lock()
-	e := s.engine
+	e, dion := s.engine, s.dion
 	s.mu.Unlock()
+	if dion != nil {
+		dion.CheckDeadline()
+	}
 	if e != nil {
 		e.OnPathChange()
 	}

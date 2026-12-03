@@ -88,6 +88,10 @@ struct VPNProfile: Codable, Identifiable, Equatable {
     var name: String
     var transportMode: VPNTransportMode
     var vkLink: String
+    var useDION: Bool
+
+    var effectiveCallLink: String { useDION ? "dion:auto" : vkLink }
+
     var peerAddr: String
     var listenAddr: String
     var nValue: Int
@@ -120,6 +124,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         case name
         case transportMode
         case vkLink
+        case useDION
         case peerAddr
         case listenAddr
         case nValue
@@ -153,6 +158,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         name: String = "",
         transportMode: VPNTransportMode = .wg,
         vkLink: String = "",
+        useDION: Bool = false,
         peerAddr: String = "",
         listenAddr: String = "127.0.0.1:9000",
         nValue: Int = 30,
@@ -183,6 +189,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         self.name = name
         self.transportMode = transportMode
         self.vkLink = vkLink
+        self.useDION = useDION
         self.peerAddr = peerAddr
         self.listenAddr = listenAddr
         self.nValue = nValue
@@ -217,6 +224,7 @@ struct VPNProfile: Codable, Identifiable, Equatable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         transportMode = try container.decodeIfPresent(VPNTransportMode.self, forKey: .transportMode) ?? .wg
         vkLink = try container.decodeIfPresent(String.self, forKey: .vkLink) ?? ""
+        useDION = try container.decodeIfPresent(Bool.self, forKey: .useDION) ?? false
         peerAddr = try container.decodeIfPresent(String.self, forKey: .peerAddr) ?? ""
         listenAddr = try container.decodeIfPresent(String.self, forKey: .listenAddr) ?? "127.0.0.1:9000"
         nValue = try container.decodeIfPresent(Int.self, forKey: .nValue) ?? 30

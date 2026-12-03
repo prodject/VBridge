@@ -24,6 +24,7 @@ type profile struct {
 	Token    string   `json:"token,omitempty"`
 	Workers  int      `json:"workers"`
 	Cookie   string   `json:"cookie,omitempty"`
+	UseDION  bool     `json:"useDION,omitempty"`
 }
 
 // ImportProfile accepts a native encrypted CSQTT link or a Connector JSON

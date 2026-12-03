@@ -34,6 +34,7 @@ enum DeployServerKind: String, Codable, CaseIterable, Identifiable {
 struct TurnConfigImport: Codable {
     let mode: String?
     let turn: String
+    let useDION: Bool?
     let peer: String
     let listen: String
     let n: Int
@@ -56,6 +57,7 @@ struct TurnConfigImport: Codable {
     let dnsPrimary: String?
     let dnsSecondary: String?
     let csqttPassword: String?
+    let csqttVersion: Int?
     let csqttWebPort: Int?
     let csqttClientTag: String?
     let csqttDeviceID: String?
@@ -322,7 +324,9 @@ struct ConfigParser {
         
         do {
             let config = try JSONDecoder().decode(TurnConfigImport.self, from: jsonData)
-            guard config.mode?.lowercased() != "csqtt" else {
+            let isDIONCSQTT = config.csqttVersion == 25 && config.useDION == true &&
+                !(config.csqttPassword ?? "").isEmpty
+            guard config.mode?.lowercased() != "csqtt" || isDIONCSQTT else {
                 throw ConfigParseError.invalidCSQTTLink("Unsupported configuration. Import a CSQTT 2.5 link.")
             }
             return config

@@ -206,6 +206,20 @@ private struct Tests {
         }
         do { _ = try await cancelled.value; try check(false, "Late API answer cannot prepare cancelled connection") }
         catch is CancellationError { }
+        var dionProfile = profile
+        dionProfile.useDION = true
+        let dionPrepared = try await CSQTTConnectionPreparation.prepare(dionProfile, loadToken: { _ in
+            try check(false, "DION never loads a VK token"); return nil
+        }, createCall: { _ in
+            try check(false, "DION never creates a VK call"); return call
+        })
+        try check(dionPrepared.effectiveCallLink == "dion:auto", "DION auto-create reaches bootstrap without a call URL")
+        let dionRoundTrip = try JSONDecoder().decode(VPNProfile.self, from: JSONEncoder().encode(dionPrepared))
+        try check(dionRoundTrip == dionPrepared, "DION auto-create selection and inactive VK call survive profile persistence")
+        dionProfile.useDION = false
+        try check(dionProfile.effectiveCallLink == profile.vkLink, "Turning off DION restores the unchanged VK call")
+        let legacy = try JSONDecoder().decode(VPNProfile.self, from: Data(#"{"vkLink":"legacy"}"#.utf8))
+        try check(!legacy.useDION && legacy.effectiveCallLink == "legacy", "Existing profiles default to VK")
         var gate = ConnectionPreparationGate()
         let old = gate.begin()
         try check(gate.contains(old), "Current preparation admitted")

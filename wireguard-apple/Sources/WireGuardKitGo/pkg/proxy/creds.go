@@ -173,10 +173,49 @@ func (e *CallUnavailableError) Error() string {
 // Address stays populated as Addresses[0] for back-compat with code that
 // reads the singular field (cred caches, log strings, JSON marshaling).
 type TURNCreds struct {
-	Username  string
-	Password  string
-	Address   string   // host:port — primary address (= Addresses[0])
-	Addresses []string // all VK-returned TURN endpoints, len >= 1
+	// Invalidated closes when this call is replaced or its VPN disconnects.
+	Invalidated <-chan struct{}
+	// Transport is empty for legacy callers; DION preserves its advertised
+	// TURN control transport instead of treating UDP-only endpoints as TCP.
+	Transport string
+	// RefreshAfter is a local cache reuse deadline, not a server expiry claim.
+	// Providers without VK timestamp usernames must set a bounded reuse window.
+	RefreshAfter time.Time
+	Username     string
+	Password     string
+	Address      string   // host:port — primary address (= Addresses[0])
+	Addresses    []string // all VK-returned TURN endpoints, len >= 1
+}
+
+func (c TURNCreds) IsInvalidated() bool {
+	if c.Invalidated == nil {
+		return false
+	}
+	select {
+	case <-c.Invalidated:
+		return true
+	default:
+		return false
+	}
+}
+
+// UseUDP preserves the application's existing preference for VK credentials.
+func (c TURNCreds) UseUDP(fallback bool) bool {
+	if c.Transport != "" {
+		return c.Transport == "udp"
+	}
+	return fallback
+}
+
+func credentialReuseDeadline(c *TURNCreds) (time.Time, bool) {
+	if c == nil || c.IsInvalidated() {
+		return time.Time{}, false
+	}
+	if !c.RefreshAfter.IsZero() {
+		return c.RefreshAfter, true
+	}
+	expiry, ok := parseCredExpiry(c.Username)
+	return expiry.Add(-credExpiryBuffer), ok
 }
 
 // isTransientNetworkError reports whether err looks like a transient network
@@ -214,6 +253,9 @@ func isTransientNetworkError(err error) bool {
 // (the saved token1 is bound to a specific client_id, so on a captcha-retry we MUST
 // reuse the same client). When empty, the normal client_id rotation+shuffle applies.
 func GetVKCreds(linkID string, captchaSolver CaptchaSolver, solvedCaptchaSID, solvedCaptchaKey string, solvedCaptchaTs, solvedCaptchaAttempt float64, savedToken1, savedClientID string) (*TURNCreds, error) {
+	if IsDIONLink(linkID) {
+		return GetDIONCreds(context.Background(), linkID)
+	}
 	if VKCookieAuthEnabled() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -2638,14 +2680,14 @@ func entryIsFresh(e credPoolEntry) bool {
 	if e.creds == nil {
 		return false
 	}
-	exp, ok := parseCredExpiry(e.creds.Username)
+	exp, ok := credentialReuseDeadline(e.creds)
 	if !ok {
 		// Malformed username — treat as already expired so the next
 		// fetch path replaces it. Safer than trusting an unparseable
 		// cred indefinitely.
 		return false
 	}
-	if !time.Now().Add(credExpiryBuffer).Before(exp) {
+	if !time.Now().Before(exp) {
 		return false
 	}
 	if !e.availableAt.IsZero() && time.Now().Before(e.availableAt) {
@@ -2689,11 +2731,11 @@ func entryIsPending(e credPoolEntry) bool {
 	if e.availableAt.IsZero() || !time.Now().Before(e.availableAt) {
 		return false
 	}
-	exp, ok := parseCredExpiry(e.creds.Username)
+	exp, ok := credentialReuseDeadline(e.creds)
 	if !ok {
 		return false
 	}
-	return time.Now().Add(credExpiryBuffer).Before(exp)
+	return time.Now().Before(exp)
 }
 
 // countFreshLocked assumes cp.mu is held.
@@ -2745,12 +2787,12 @@ func (cp *credPool) countWithUsableCredsLocked() int {
 		if e.creds == nil {
 			continue
 		}
-		exp, ok := parseCredExpiry(e.creds.Username)
+		exp, ok := credentialReuseDeadline(e.creds)
 		if !ok {
 			continue
 		}
-		if !now.Add(credExpiryBuffer).Before(exp) {
-			continue // expired or expiring within buffer
+		if !now.Before(exp) {
+			continue // local refresh deadline reached
 		}
 		n++
 	}
@@ -2802,12 +2844,11 @@ func (cp *credPool) logFreshTransitionsLocked() {
 				reason = fmt.Sprintf("moved to load-pending state (usable in %s)",
 					time.Until(e.availableAt).Round(time.Second))
 			default:
-				if exp, ok := parseCredExpiry(e.creds.Username); !ok {
-					reason = "unparseable cred expiry"
-				} else if !now.Add(credExpiryBuffer).Before(exp) {
+				if exp, ok := credentialReuseDeadline(e.creds); !ok {
+					reason = "missing credential reuse deadline"
+				} else if !now.Before(exp) {
 					remaining := time.Until(exp).Round(time.Second)
-					reason = fmt.Sprintf("cred expiring within %s buffer (cred expires in %s)",
-						credExpiryBuffer, remaining)
+					reason = fmt.Sprintf("credential reuse deadline reached (remaining %s)", remaining)
 				}
 			}
 			log.Printf("credpool: slot %d transitioned out of fresh — %s", slot, reason)

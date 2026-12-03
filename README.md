@@ -31,6 +31,87 @@ The project is based on the repositories listed in the **Acknowledgments** secti
 * **Resilient VK Bootstrap Path:** WDTT startup prefers the VK Calls path, supports pre-bootstrap TURN probing, preserves a stable device identity, and falls back into captcha-aware recovery only when required.
 * **Shareable Admin-State Transfer:** Deploy settings and local server state can be exported from the app for migration or recovery workflows.
 
+## DION call connector
+
+Enable **DION call** below **VK Call** in the client settings. Connecting the
+VPN requests a new anonymous DION guest with a random name and creates a new
+temporary room automatically; no call link or DION account is requested.
+The original VK calls/token remain on this device for switching back.
+Apple and Android clients share the Go connector. DION never falls back to
+VK login, captcha or VK credential caches.
+
+Each VPN connection owns one DION call shared by its TURN workers and
+credential refreshes. Its signaling socket stays open until replacement or
+disconnect; signaling loss reconnects to the same call. The call's elapsed-time deadline triggers a reconnect
+through a newly created anonymous call within **55 minutes**, or earlier when
+the guest JWT declares a sooner expiration (with a safety margin). This is a local
+conservative rotation policy, not a verified DION limit of 60 or 70 minutes.
+The published [DION conference guide](https://faq.dion.vc/ru/users/functionality_in_the_room)
+currently describes other conference-duration/inactivity limits; guest and
+TURN policies may differ. Creation and rotation failures are logged. Ambiguous room-creation timeouts
+are not replayed automatically: a fresh manual connection is required, avoiding
+duplicate room creation. Manual disconnect cancels outstanding work and timers.
+
+The selected provider survives profile storage and transfer. Apple DION/CSQTT
+quick sharing uses a versioned `vbridge://` envelope; native `csqtt://` and
+classic WDTT/VK links cannot encode provider selection. Android JSON exports
+retain the DION flag. Apple DION exports retain the VK call text but omit the
+inactive Keychain CSQTT token; re-import the original token link to restore
+that VK mode on another device.
+
+**Compatibility:** the connector requires plain `turn:` credentials permitting
+relay to the configured VPS, preserving the advertised UDP/TCP transport.
+STUN-only and TURN-TLS-only responses return an explicit error. This does not
+implement a DION SFU/video tunnel. Real room creation, TURN permission to an
+arbitrary VPS, call keepalive without media exchange and long-running VPN
+rotation still need end-to-end verification. Updated lifecycle tests run in
+GitHub Actions and gate release builds.
+
+### Protocol recovered from the DION APK
+
+Inspected artifact: `Dion-5.68.0-c6153c3c-prod-web-release.apk`, SHA-256
+`40bdd398551369aea301eb89e0d700219dcae5b7f32c7c5bf1f7dbe08f8e864a`.
+REA archive parent evidence:
+`ev_258895d903fb7fef44bb1bfcb44cb2a13fd51aa262409d807114e558522b163f`.
+JADX 1.5.7 recovered the protocol interfaces/serializers statically; the APK
+was not run. Some methods required instruction-dump recovery.
+
+| Operation | Request / format | APK evidence |
+| --- | --- | --- |
+| Register a guest | `POST https://api.dion.vc/platform/v1/users/register/guest` with `name`; `event_id` may be omitted | `rgg`, `ubs`, `vbs`; live response confirmed 200 without account or room |
+| Create a temporary room | `POST /conference/v1/events` with `{"type":"temporary"}` and the guest bearer | `lhd.h`, `uj9`, `vj9`, recovered `ijd.a` |
+| Legacy temporary-room API | `POST https://api-clients.dion.vc/v2/events/temporary` | `jhd.a` |
+| Generate a regular room slug | `GET /conference/v1/events/slug/generate` | `uuv`, `avv`, `i9m` |
+| Create a regular room | `POST /conference/v1/events` with `slug`, `event_params`, `is_impersonal_slug`, `type` | `lhd`, `hf9`, `if9`, recovered `ijd.b` |
+| Look up a room | `GET /conference/v1/events/slug/{slug}` | `uuv` |
+| Obtain signaling ticket | `POST /conference/v1/connect/wss` with `session_id` | `sfa`, `jr7`, `kr7` |
+| Native link | `dion://event/<slug>?client_id=...` | `mg9` |
+| Public link | `https://dion.vc/event/<slug>` | `bad`, `qow`, `i02`, `yow`, `hb7` |
+
+The recovered QuickLink handler (`qcr` -> `gif` -> `hjd` -> `ijd`) invokes
+creation before reading user state. The APK guest serializer writes
+`event_id`, but that does not make the field mandatory on the server: a live
+request with only a guest name returned access/refresh tokens. Earlier 401
+responses to unauthenticated slug generation did not establish that an account
+is required. Temporary creation with a guest bearer could not be confirmed
+in this environment because those requests timed out. No token values were
+saved in the report or exposed in diagnostics.
+
+The room's returned slug is used for signaling and is distinct from the
+anonymous guest's random display name. Guest bootstrap/signaling was also
+compared with the public
+[whitelist-bypass DION implementation](https://github.com/kulikov0/whitelist-bypass/tree/main/relay/dion).
+The low-level connector also recognizes existing-room HTTPS/native links;
+the client switch uses automatic creation instead.
+
+The existing VPS tunnel protocols do not consume call URLs: they receive the
+same encrypted packets from a TURN relay. No server protocol change is needed
+for this credential-source approach if DION permits the relay path and the
+VPS firewall accepts it. Server-generated client links currently encode VK
+hashes/tokens only; carrying a DION flag through those formats would require
+a separate sharing-schema/admin extension. A full SFU/video-based DION tunnel
+would require implementations on both ends.
+
 ## Android Connector
 
 The standalone client in [`android/`](android/README.md) provides a Material 3

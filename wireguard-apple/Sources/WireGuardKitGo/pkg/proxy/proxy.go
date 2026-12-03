@@ -205,6 +205,7 @@ type Proxy struct {
 	// it falls back to round-robin over any other fresh slot, so a single
 	// slot's trouble does not tear down the whole tunnel. See creds.go.
 	credPool *credPool
+	dion     *DIONSession
 
 	// Watchdog: last time a packet was received (unix seconds).
 	// Used to detect dead tunnels after iOS freeze/thaw.
@@ -395,7 +396,13 @@ type Proxy struct {
 
 // NewProxy creates a new proxy instance.
 func NewProxy(cfg Config) *Proxy {
-	if VKCookieAuthEnabled() {
+	if IsDIONLink(cfg.VKLink) {
+		// Never start an automatic call on a seed from an earlier VK profile.
+		cfg.SeededTURN = nil
+		cfg.CredCachePath = ""
+		cfg.CredCacheMode = "dion"
+	}
+	if !IsDIONLink(cfg.VKLink) && VKCookieAuthEnabled() {
 		cfg.CredCacheMode = VKCredentialCacheMode()
 		// A seed carries only one address, and could duplicate a disk slot
 		// for the same account/relay. Cookie slots mint/refresh explicitly.
@@ -489,8 +496,13 @@ func NewProxy(cfg Config) *Proxy {
 	// if <= 0. Per-entry freshness is now derived from each cred's
 	// VK-supplied expiry timestamp (see parseCredExpiry / credExpiryBuffer
 	// in creds.go) — no separate TTL setting needed.
+	if IsDIONLink(cfg.VKLink) {
+		// TURN credentials are provider/room scoped; never load the VK pool.
+		cfg.CredCachePath = ""
+		cfg.CredCacheMode = "dion"
+	}
 	p.credPool = newCredPool(ctx, poolSizeForNumConns(cfg.NumConns), cfg.CredPoolCooldown, cfg.CredCachePath, cfg.CredCacheMode, p.fetchFreshCreds)
-	if VKCookieAuthEnabled() {
+	if !IsDIONLink(cfg.VKLink) && VKCookieAuthEnabled() {
 		p.credPool.fetchSlot = func(slot int, held []string) (string, *TURNCreds, error) {
 			c, err := VKCookieCredForSlot(p.ctx, slot, p.config.TurnServer, p.config.TurnPort, held)
 			if err != nil {
@@ -503,6 +515,16 @@ func NewProxy(cfg Config) *Proxy {
 			p.turnServerIP.Store(host)
 			return c.Address, c, nil
 		}
+	}
+
+	if IsDIONLink(cfg.VKLink) {
+		p.dion = NewDIONSession(ctx, cfg.VKLink, func() {
+			if p.ctx.Err() != nil {
+				return
+			}
+			p.credPool.invalidate()
+			p.ForceReconnect()
+		}, func(err error) { p.signalBootstrapDone(err); p.cancel() })
 	}
 
 	// Seed slot 0 with pre-fetched TURN creds (from main app's pre-bootstrap
@@ -585,12 +607,14 @@ func (p *Proxy) Start() error {
 
 	// Parse VK link ID
 	linkID := p.config.VKLink
-	if strings.Contains(linkID, "join/") {
-		parts := strings.Split(linkID, "join/")
-		linkID = parts[len(parts)-1]
-	}
-	if idx := strings.IndexAny(linkID, "/?#"); idx != -1 {
-		linkID = linkID[:idx]
+	if !IsDIONLink(linkID) {
+		if strings.Contains(linkID, "join/") {
+			parts := strings.Split(linkID, "join/")
+			linkID = parts[len(parts)-1]
+		}
+		if idx := strings.IndexAny(linkID, "/?#"); idx != -1 {
+			linkID = linkID[:idx]
+		}
 	}
 	p.linkID = linkID
 
@@ -1146,6 +1170,9 @@ func (p *Proxy) Pause() {
 // Always cancels the old session first — iOS may call wake() without sleep(),
 // or the process may have been frozen without any lifecycle callback.
 func (p *Proxy) Resume() {
+	if p.dion != nil {
+		p.dion.CheckDeadline()
+	}
 	// If captcha is pending, don't start new connections — there's already a
 	// waitCaptchaAndRestart goroutine that will handle it when the user solves
 	// the captcha. Starting new connections would just pile up goroutines that
@@ -1250,6 +1277,9 @@ func (p *Proxy) ForceReconnect() {
 // recovery only completed at 12:26:08 via Condition 2 — a 6+ minute
 // outage observable to the user as "internet just doesn't work."
 func (p *Proxy) WakeHealthCheck() {
+	if p.dion != nil {
+		p.dion.CheckDeadline()
+	}
 	// Don't interfere with an in-progress captcha flow.
 	if v := p.captchaImageURL.Load(); v != nil {
 		if url, _ := v.(string); url != "" {
@@ -2074,9 +2104,18 @@ func (p *Proxy) fetchFreshCreds(allowCaptchaBlock bool) (string, *TURNCreds, err
 	// savedClientID="" preserves existing mid-session behavior — proxy.go
 	// doesn't track client_id on captcha-retry today (independent of the
 	// pre-bootstrap captcha flow which does pin client_id strictly).
-	creds, err := GetVKCreds(p.linkID, solver, solvedSID, solvedKey, solvedTs, solvedAttempt, savedToken1, "")
+	var creds *TURNCreds
+	var err error
+	if IsDIONLink(p.linkID) {
+		if p.dion == nil {
+			return "", nil, errors.New("DION: session connector is missing")
+		}
+		creds, err = p.dion.Credentials(p.ctx)
+	} else {
+		creds, err = GetVKCreds(p.linkID, solver, solvedSID, solvedKey, solvedTs, solvedAttempt, savedToken1, "")
+	}
 	if err != nil {
-		return "", nil, fmt.Errorf("get VK creds: %w", err)
+		return "", nil, fmt.Errorf("get call credentials: %w", err)
 	}
 	// Apply the "TURN server" override (Settings → optional turn_server/
 	// turn_port; empty = no override) to every VK-returned address. This is
@@ -3253,7 +3292,7 @@ func (p *Proxy) runTURN(ctx context.Context, turnAddr string, creds *TURNCreds, 
 
 	// Connect to TURN server
 	var turnConn net.PacketConn
-	if p.config.UseUDP {
+	if creds.UseUDP(p.config.UseUDP) {
 		if err := beforeDialUDP(turnUDPAddr.String()); err != nil {
 			return err
 		}
@@ -3975,6 +4014,9 @@ func pathSnapshotOSDefault() string {
 // as pre-emptively saturated. See credPool.MarkInUseSlotsForPathChange
 // for the full rationale.
 func (p *Proxy) OnPathChange() {
+	if p.dion != nil {
+		p.dion.CheckDeadline()
+	}
 	RotateVKSessionClient()
 	if p.credPool != nil {
 		p.credPool.MarkInUseSlotsForPathChange()
@@ -4840,7 +4882,7 @@ func (p *Proxy) setupSRTPSession(ctx context.Context, turnAddr string, creds *TU
 	// in turn.NewSTUNConn (TCP-control). Mirrors tools/turn_srtp_test
 	// transport plumbing.
 	var ctlConn net.PacketConn
-	if p.config.UseUDP {
+	if creds.UseUDP(p.config.UseUDP) {
 		if err := beforeDialUDP(turnAddr); err != nil {
 			return nil, err
 		}

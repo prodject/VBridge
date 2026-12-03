@@ -1139,7 +1139,7 @@ struct ContentView: View {
     }
 
     private func validateConfig(_ profile: VPNProfile) -> String? {
-        if profile.vkLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        if !profile.useDION, profile.vkLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            !(profile.transportMode == .csqtt && profile.csqttHasAccessToken) {
             return "Please provide a valid VK call URL or hash."
         }
@@ -1364,7 +1364,7 @@ struct ContentView: View {
         startConnectWatchdog()
         app.turnOnTunnel(
             profileID: profile.id,
-            vkLink: profile.vkLink,
+            vkLink: profile.effectiveCallLink,
             peerAddr: profile.peerAddr,
             listenAddr: listenAddr,
             nValue: configuredThreadCount,
@@ -1438,6 +1438,9 @@ struct ContentView: View {
 
     @MainActor
     private func prepareSeededTURNIfNeeded(for profile: VPNProfile) async throws -> SeededTURNCredentials? {
+        // DION bootstrap belongs to the provider-specific Go connector. Never
+        // reuse a VK credential or require VK login for a DION connection.
+        guard !profile.useDION else { return nil }
         guard profile.transportMode == .wdtt ||
                 profile.transportMode == .csqtt ||
                 profile.transportMode == .srtp ||
@@ -3343,11 +3346,13 @@ struct ContentView: View {
     }
 
     private func profile(fromTurnConfig config: TurnConfigImport, fallbackName: String) -> VPNProfile {
-        let mode = VPNTransportMode(rawValue: config.mode ?? "") ?? .wg
+        let mode: VPNTransportMode = config.mode?.lowercased() == "csqtt"
+            ? .csqtt : (VPNTransportMode(rawValue: config.mode ?? "") ?? .wg)
         return VPNProfile(
             name: config.name ?? fallbackName,
             transportMode: mode,
             vkLink: config.turn,
+            useDION: config.useDION ?? false,
             peerAddr: config.peer,
             listenAddr: config.listen,
             nValue: config.n > 0 ? config.n : 30,

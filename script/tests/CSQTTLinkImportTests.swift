@@ -85,6 +85,15 @@ do {
     _ = try CSQTTProfileImport.export(tokenProfile, token: nil)
     try check(false, "Missing Keychain token must fail export")
 } catch is ConfigParseError { }
+var dionProfile = hashesProfile
+dionProfile.useDION = true
+let dionWrapper: [String: Any] = ["mode": "csqtt", "csqttVersion": 25, "useDION": true, "turn": dionProfile.vkLink, "peer": dionProfile.peerAddr, "listen": dionProfile.listenAddr, "n": dionProfile.nValue, "wg": "", "csqttPassword": dionProfile.csqttPassword]
+let dionTransfer = "vbridge://" + (try JSONSerialization.data(withJSONObject: dionWrapper)).base64EncodedString()
+let dionImport = try ConfigParser.parse(from: dionTransfer)
+try check(dionImport.useDION == true && dionImport.csqttPassword == dionProfile.csqttPassword, "Versioned DION CSQTT transfer retains provider and password")
+var dionNativeExportRejected = false
+do { _ = try CSQTTProfileImport.export(dionProfile, token: nil) } catch { dionNativeExportRejected = true }
+try check(dionNativeExportRejected, "Native VK-only format cannot silently discard DION selection")
 let oldWrapper: [String: Any] = ["mode": "csqtt", "turn": "hash", "peer": "host:9", "listen": "127.0.0.1:9000", "n": 18, "wg": ""]
 let oldLink = "vbridge://" + (try JSONSerialization.data(withJSONObject: oldWrapper)).base64EncodedString()
 do {

@@ -84,6 +84,12 @@ func (p *csqttCredentialPool) relayAddresses(activeOnly bool) []string {
 }
 
 func csqttCredFresh(cred *turnCred) bool {
+	if cred == nil || cred.isInvalidated() {
+		return false
+	}
+	if !cred.refreshAfter.IsZero() {
+		return time.Now().Before(cred.refreshAfter)
+	}
 	// VK encodes the credential's Unix expiry in its username. Legacy/fake
 	// credentials without that field use the lifetime returned by the source.
 	if head, _, ok := strings.Cut(cred.user, ":"); ok {
@@ -165,4 +171,10 @@ func (p *csqttCredentialPool) acquire(ctx context.Context, workerID int, hash st
 		}
 		fetched = true
 	}
+}
+
+func (p *csqttCredentialPool) invalidate() {
+	p.mu.Lock()
+	p.slots = nil
+	p.mu.Unlock()
 }

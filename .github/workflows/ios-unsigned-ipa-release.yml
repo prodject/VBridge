@@ -30,6 +30,30 @@ jobs:
       - name: Test database migration and restore
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s script/tests -p "test_wdtt_database_migration.py" -v
 
+  test-dion:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            wireguard-apple/Sources/WireGuardKitGo/go.sum
+            android/core/go.sum
+      - name: Test DION bootstrap, rotation and credential isolation
+        working-directory: wireguard-apple/Sources/WireGuardKitGo
+        run: |
+          go test -race ./pkg/proxy
+          go test . -run 'TestDION|TestParseHashes|TestCSQTT' -count=1
+      - name: Test Android connector lifecycle and protected relay sockets
+        working-directory: android/core
+        run: go test -race ./mobile
+      - name: Test Apple provider selection and profile transfer
+        run: |
+          sh script/test_csqtt_authorization.sh
+          sh script/test_csqtt_link_import.sh
+
   prepare-version:
     runs-on: ubuntu-latest
     outputs:
@@ -58,7 +82,7 @@ jobs:
           echo "app_build=$APP_BUILD" >> "$GITHUB_OUTPUT"
 
   build-ios:
-    needs: [prepare-version, test-simple-backups]
+    needs: [prepare-version, test-simple-backups, test-dion]
     runs-on: macos-26-intel
     timeout-minutes: 90
 

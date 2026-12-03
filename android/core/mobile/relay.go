@@ -39,6 +39,12 @@ func (p *credentialPool) held() []string {
 	return a
 }
 func fresh(c proxy.TURNCreds) bool {
+	if c.IsInvalidated() {
+		return false
+	}
+	if !c.RefreshAfter.IsZero() {
+		return time.Now().Before(c.RefreshAfter)
+	}
 	if head, _, ok := strings.Cut(c.Username, ":"); ok {
 		if n, e := strconv.ParseInt(head, 10, 64); e == nil {
 			return time.Until(time.Unix(n, 0)) > 30*time.Second
@@ -150,12 +156,22 @@ func (s *Session) dialRelay(ctx context.Context, id int) (net.PacketConn, net.Ad
 		}
 		return nil, nil, nil, err
 	}
-	conn, err := (&net.Dialer{Timeout: 8 * time.Second, Control: s.control}).DialContext(ctx, "tcp", cred.Address)
+	var control net.PacketConn
+	if cred.UseUDP(false) {
+		// Protect the control socket before first traffic, exactly as for
+		// TCP, so the Android VPN cannot route its own TURN socket inward.
+		control, err = (&net.ListenConfig{Control: s.control}).ListenPacket(ctx, "udp", ":0")
+	} else {
+		var conn net.Conn
+		conn, err = (&net.Dialer{Timeout: 8 * time.Second, Control: s.control}).DialContext(ctx, "tcp", cred.Address)
+		if err == nil {
+			control = turn.NewSTUNConn(conn)
+		}
+	}
 	if err != nil {
 		release()
 		return nil, nil, nil, err
 	}
-	control := turn.NewSTUNConn(conn)
 	lf := logging.NewDefaultLoggerFactory()
 	lf.DefaultLogLevel = logging.LogLevelError
 	family := turn.RequestedAddressFamilyIPv4
@@ -201,4 +217,10 @@ func (s *Session) dialRelay(ctx context.Context, id int) (net.PacketConn, net.Ad
 	}
 	failed = false
 	return relay, s.peer, func() { relay.Close(); release() }, nil
+}
+
+func (p *credentialPool) invalidate() {
+	p.mu.Lock()
+	p.slots = nil
+	p.mu.Unlock()
 }
