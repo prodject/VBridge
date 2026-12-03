@@ -19,6 +19,7 @@ import (
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/csqtt25"
 	"github.com/amnezia-vpn/amneziawg-apple/pkg/proxy"
 	"golang.org/x/sys/unix"
+	"golang.zx2c4.com/wireguard/device"
 )
 
 // Observer is implemented by Android's VpnService. The app itself is excluded
@@ -34,6 +35,9 @@ type Session struct {
 	cfg       profile
 	observer  Observer
 	mu        sync.Mutex
+	target    int
+	transport *proxy.Proxy
+	wg        *device.Device
 	engine    *csqtt25.Client
 	tun       *os.File
 	provision string
@@ -115,6 +119,13 @@ func (s *Session) run() {
 	workers := s.cfg.Workers
 	if !s.cfg.UseDION && s.cfg.Cookie != "" {
 		workers = proxy.VKAccountWorkerLimit(workers)
+	}
+	s.mu.Lock()
+	s.target = workers
+	s.mu.Unlock()
+	if s.cfg.Mode == "srtp" {
+		s.runSRTP(hashes, workers)
+		return
 	}
 	s.log("Получаем доступ к TURN")
 	peer, err := net.ResolveUDPAddr("udp", net.JoinHostPort(s.cfg.Host, fmt.Sprint(s.cfg.Port)))
@@ -199,12 +210,25 @@ func (s *Session) run() {
 }
 
 func (s *Session) Provision() string { s.mu.Lock(); defer s.mu.Unlock(); return s.provision }
-func (s *Session) Error() string     { s.mu.Lock(); defer s.mu.Unlock(); return s.failure }
+func (s *Session) Error() string {
+	s.mu.Lock()
+	ready := s.transport != nil || s.engine != nil
+	s.mu.Unlock()
+	if ready && !s.cfg.UseDION && proxy.VKCookieAuthError() != "" {
+		s.fail(proxy.ErrVKCookieRejected)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failure
+}
 func (s *Session) Stats() string {
 	s.mu.Lock()
-	e := s.engine
+	e, transport, dion, target := s.engine, s.transport, s.dion, s.target
 	s.mu.Unlock()
 	values := map[string]any{"up": int64(0), "down": int64(0), "workers": 0, "target": s.cfg.Workers}
+	if target > 0 {
+		values["target"] = target
+	}
 	if e != nil {
 		st := e.Stats()
 		values["up"] = st.TxBytes
@@ -212,15 +236,25 @@ func (s *Session) Stats() string {
 		values["workers"] = st.Live
 		values["target"] = st.Target
 	}
+	if transport != nil {
+		st := transport.GetStats()
+		values["up"], values["down"], values["workers"] = st.TxBytes, st.RxBytes, st.ActiveConns
+		values["call_url"] = st.CallURL
+	} else if dion != nil {
+		values["call_url"] = dion.CallURL()
+	}
 	data, _ := json.Marshal(values)
 	return string(data)
 }
 func (s *Session) PathChanged() {
 	s.mu.Lock()
-	e, dion := s.engine, s.dion
+	e, dion, transport := s.engine, s.dion, s.transport
 	s.mu.Unlock()
 	if dion != nil {
 		dion.CheckDeadline()
+	}
+	if transport != nil {
+		transport.OnPathChange()
 	}
 	if e != nil {
 		e.OnPathChange()
@@ -248,7 +282,7 @@ func (s *Session) fail(err error) {
 	s.cancel()
 }
 func (s *Session) redact(message string) string {
-	secrets := append([]string{s.cfg.Password, s.cfg.Token, s.cfg.Cookie}, s.cfg.Hashes...)
+	secrets := append([]string{s.cfg.Password, s.cfg.Token, s.cfg.Cookie, s.cfg.WGQuickConfig}, s.cfg.Hashes...)
 	for _, secret := range secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[скрыто]")
@@ -264,6 +298,9 @@ func (s *Session) log(message string) { s.observer.OnLog(s.redact(message)) }
 // Android supplies raw IP packets, without Apple's four-byte address-family
 // header. Never use Darwin's NativeTun or privileged interface ioctls here.
 func (s *Session) Attach(fd int) error {
+	if s.cfg.Mode == "srtp" {
+		return s.attachSRTP(fd)
+	}
 	dup, err := unix.Dup(fd)
 	if err != nil {
 		return err

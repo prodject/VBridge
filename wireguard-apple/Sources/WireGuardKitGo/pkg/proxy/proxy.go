@@ -1689,6 +1689,9 @@ func (p *Proxy) DIONCallURL() string {
 	return ""
 }
 
+// Done closes when the transport stops, including terminal credential failures.
+func (p *Proxy) Done() <-chan struct{} { return p.ctx.Done() }
+
 // GetStats returns current tunnel statistics.
 func (p *Proxy) GetStats() Stats {
 	var captchaURL string

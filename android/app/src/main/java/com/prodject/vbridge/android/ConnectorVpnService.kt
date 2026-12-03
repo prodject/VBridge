@@ -18,6 +18,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import com.prodject.vbridge.core.mobile.AuthorizationStore
 import com.prodject.vbridge.core.mobile.Mobile
 import com.prodject.vbridge.core.mobile.Observer
 import com.prodject.vbridge.core.mobile.Session
@@ -64,9 +65,15 @@ class ConnectorVpnService : VpnService() {
             currentCoroutineContext().ensureActive()
             val store = ClientStore(this)
             val profile = store.profiles().firstOrNull { it.id == id } ?: error("Выберите клиента для подключения")
+            if (profile.usesDION) {
+                check(store.dion().isNotBlank()) { "Войдите в DION в настройках приложения" }
+                Mobile.setDIONAuthorization(store.dion(), object : AuthorizationStore {
+                    override fun saveDION(record: String?): Boolean = record != null && store.renewDion(record)
+                })
+            }
             val config = JSONObject(profile.config).put("cookie", store.cookie()).toString()
             publish(VpnState(ConnectionPhase.CONNECTING, id, "Получаем доступ к серверу", target = profile.workers))
-            ConnectorState.log("Подключение: ${profile.name} · CSQTT")
+            ConnectorState.log("Подключение: ${profile.name} · ${profile.mode}")
             foreground("Подключение · ${profile.name}", id)
             // Assignment is synchronous, so cancellation cannot orphan a native session.
             native = Mobile.newSession(config, object : Observer {
@@ -117,10 +124,16 @@ class ConnectorVpnService : VpnService() {
             connectivity.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), callback)
             var notificationTick = 0
+            var lastCallUrl = ""
             while (true) {
                 currentCoroutineContext().ensureActive()
                 native.error().takeIf { it.isNotBlank() }?.let { error(it) }
                 val stats = JSONObject(native.stats())
+                val callUrl = stats.optString("call_url")
+                if (callUrl.startsWith("https://dion.vc/event/") && callUrl != lastCallUrl) {
+                    lastCallUrl = callUrl
+                    ConnectorState.log("Using DION Call, URL Call: $callUrl")
+                }
                 publish(VpnState(ConnectionPhase.CONNECTED, id, "Соединение защищено", stats.optLong("up"), stats.optLong("down"),
                     stats.optInt("workers"), stats.optInt("target"), started))
                 if (++notificationTick % 5 == 0 && generation.get() == request) {
@@ -172,7 +185,7 @@ class ConnectorVpnService : VpnService() {
             .setLargeIcon(notificationLogo).setColor(Color.rgb(121, 80, 200))
             .setContentTitle(if (started == null) "VBridge · Подключение VPN" else "VBridge · VPN подключён")
             .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(details))
-            .setSubText(traffic ?: "CSQTT").setContentIntent(open).setOngoing(true)
+            .setSubText(traffic ?: "VBridge").setContentIntent(open).setOngoing(true)
             .setWhen(started ?: 0).setShowWhen(started != null).setUsesChronometer(started != null)
             .setOnlyAlertOnce(true).setSilent(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

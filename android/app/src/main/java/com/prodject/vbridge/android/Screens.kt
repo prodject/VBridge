@@ -62,7 +62,7 @@ import java.util.Locale
             }
             Spacer(Modifier.height(12.dp))
             Text(if (connected) "Подключено" else if (connecting) "Подключаемся…" else "Подключиться", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text(if (connecting) "Нажмите, чтобы отменить" else if (connected) duration(now - state.since) else "CSQTT · защищённый туннель", color = Color(0xFFC6B6DD), fontSize = 12.sp, modifier = Modifier.padding(top = 7.dp))
+            Text(if (connecting) "Нажмите, чтобы отменить" else if (connected) duration(now - state.since) else "SRTP / CSQTT · защищённый туннель", color = Color(0xFFC6B6DD), fontSize = 12.sp, modifier = Modifier.padding(top = 7.dp))
         }
         if (state.phase == ConnectionPhase.FAILED) Card(colors = CardDefaults.cardColors(containerColor = colors.errorContainer), shape = RoundedCornerShape(20.dp)) {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -118,7 +118,7 @@ import java.util.Locale
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Клиенты", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("Сохранённые конфигурации CSQTT", fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp)) }
+            Column(Modifier.weight(1f)) { Text("Клиенты", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("Сохранённые конфигурации SRTP / CSQTT", fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp)) }
             FilledIconButton(onClick = onAdd) { Icon(Icons.Rounded.Add, "Добавить клиента") }
         }
         if (profiles.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -139,7 +139,7 @@ import java.util.Locale
                         Column(Modifier.weight(1f)) {
                             Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(p.endpoint, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (active) "Подключён · CSQTT" else "CSQTT · ${p.workers} потоков", fontSize = 10.sp, color = colors.primary, modifier = Modifier.padding(top = 5.dp))
+                            Text(if (active) "Подключён · ${p.mode}" else "${p.mode} · ${p.workers} потоков", fontSize = 10.sp, color = colors.primary, modifier = Modifier.padding(top = 5.dp))
                         }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Действия с клиентом ${p.name}") }

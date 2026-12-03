@@ -48,8 +48,8 @@ on Apple, transferred to the extension only through start options, and refreshed
 by the extension as the single owner. Its latest refresh token is retained across
 VPN restarts without requiring an App Group. The macOS privileged helper keeps
 its renewed tokens in a root-owned 0600 file. Signing out revokes the local
-binding and stops its active VPN session. Android's account authorization UI is
-not yet available; automatic DION creation there returns a sign-in error.
+binding and stops its active VPN session. Android also provides DION Authorization;
+its account and rotated tokens are stored in the encrypted Android Keystore vault.
 The original VK calls/token remain on this device for switching back.
 
 Apple CSQTT/WDTT accept DION relays advertised by DNS name; the virtual tunnel's

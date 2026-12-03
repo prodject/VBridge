@@ -1,6 +1,6 @@
 # VBridge Connector for Android
 
-A small, native Material 3 client for CSQTT. The protocol implementation is
+A small, native Material 3 client for CSQTT and SRTP. The protocol implementation is
 shared with the Apple app through a local Go module dependency; no Rust client
 or PolyForm-licensed Android source is copied into this application.
 
@@ -16,8 +16,32 @@ or PolyForm-licensed Android source is copied into this application.
 - Light, dark and system themes. Profiles and VK cookies are encrypted using
   Android Keystore; Android backup is disabled. Imports never auto-connect.
 
-Requires Android 8.0+. This first connector supports CSQTT only; deployment,
-server administration, WireGuard, SRTP and WDTT remain in the main app.
+Requires Android 8.0+. Deployment, server administration and WDTT remain in the
+main app. Existing CSQTT profiles keep their protocol; the editor offers SRTP
+as a separate selection (default server port 57000).
+
+## SRTP and DION
+
+SRTP uses the shared DTLS/SRTP TURN transport plus the WireGuard Go engine. Paste
+an ordinary wg-quick configuration in the client's WireGuard field, enter the
+SRTP server's host/port, and choose VK or DION Call. The initial implementation
+accepts one IPv4 interface address and one peer, with optional preshared key,
+DNS, MTU and keepalive; Amnezia parameters and shell hooks are rejected. Client
+JSON uses `mode: "srtp"` and `wgQuickConfig` alongside host, port, hashes and workers.
+Apple SRTP profile JSON with `transportMode`, `peerAddr`, `nValue`, `vkLink` and
+`wgQuickConfig` is also normalized on import. Existing encrypted CSQTT links
+continue to select CSQTT.
+
+Sign in through **Settings → DION Authorization** before enabling DION Call.
+The browser opens DION's standalone passport. Saving stops the browser before
+native refresh/verification; guest accounts cannot be saved as creators. The
+creator account makes temporary rooms, while the VPN joins as a separate guest
+with a random name. Both CSQTT and SRTP use the shared 55-minute rotation policy
+(or an earlier token deadline), with a new call on rotation. Logs include the
+current call URL. Account tokens are device-local, encrypted, excluded from
+profile exports and updated synchronously before a rotated refresh token is
+used again. Signing out stops the active VPN. Tests/builds are run by CI.
+
 
 ## Build
 

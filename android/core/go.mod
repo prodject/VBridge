@@ -4,10 +4,12 @@ go 1.26.0
 
 require (
 	github.com/amnezia-vpn/amneziawg-apple v0.0.0
+	github.com/google/uuid v1.6.0
 	github.com/pion/logging v0.2.4
 	github.com/pion/turn/v5 v5.0.2
 	golang.org/x/mobile v0.0.0-20261202152028-1141fba19917
 	golang.org/x/sys v0.50.0
+	golang.zx2c4.com/wireguard v0.0.0-20250521234502-f333402bd9cb
 )
 
 require (
@@ -20,7 +22,6 @@ require (
 	github.com/bogdanfinn/utls v1.7.7-barnius // indirect
 	github.com/bogdanfinn/websocket v1.5.5-barnius // indirect
 	github.com/cbeuw/connutil v1.0.1 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/klauspost/compress v1.18.2 // indirect
 	github.com/pion/dtls/v3 v3.1.2 // indirect
@@ -40,6 +41,7 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
+	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 )
 
 replace github.com/amnezia-vpn/amneziawg-apple => ../../wireguard-apple/Sources/WireGuardKitGo

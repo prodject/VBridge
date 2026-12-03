@@ -16,15 +16,17 @@ import (
 )
 
 type profile struct {
-	Name     string   `json:"name"`
-	Host     string   `json:"host"`
-	Port     int      `json:"port"`
-	Password string   `json:"password"`
-	Hashes   []string `json:"hashes"`
-	Token    string   `json:"token,omitempty"`
-	Workers  int      `json:"workers"`
-	Cookie   string   `json:"cookie,omitempty"`
-	UseDION  bool     `json:"useDION,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	WGQuickConfig string   `json:"wgQuickConfig,omitempty"`
+	Name          string   `json:"name"`
+	Host          string   `json:"host"`
+	Port          int      `json:"port"`
+	Password      string   `json:"password"`
+	Hashes        []string `json:"hashes"`
+	Token         string   `json:"token,omitempty"`
+	Workers       int      `json:"workers"`
+	Cookie        string   `json:"cookie,omitempty"`
+	UseDION       bool     `json:"useDION,omitempty"`
 }
 
 // ImportProfile accepts a native encrypted CSQTT link or a Connector JSON
@@ -92,6 +94,34 @@ func ImportProfile(raw string) (string, error) {
 		if err := json.Unmarshal([]byte(raw), &p); err != nil {
 			return "", invalidProfile()
 		}
+		var apple struct {
+			Mode    string `json:"transportMode"`
+			Peer    string `json:"peerAddr"`
+			Workers int    `json:"nValue"`
+			Link    string `json:"vkLink"`
+		}
+		_ = json.Unmarshal([]byte(raw), &apple)
+		if p.Mode == "" && apple.Mode == "srtp" {
+			p.Mode = "srtp"
+			if p.Host == "" {
+				host, port, err := net.SplitHostPort(apple.Peer)
+				if err != nil {
+					return "", invalidProfile()
+				}
+				p.Host = host
+				p.Port, _ = strconv.Atoi(port)
+			}
+			if p.Workers == 0 {
+				p.Workers = apple.Workers
+			}
+			if apple.Link == "dion:auto" {
+				p.UseDION = true
+				apple.Link = ""
+			}
+			if len(p.Hashes) == 0 && apple.Link != "" {
+				p.Hashes = strings.FieldsFunc(apple.Link, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+			}
+		}
 	}
 	if err := p.validate(); err != nil {
 		return "", err
@@ -105,6 +135,18 @@ func invalidProfile() error {
 	return errors.New("Не удалось прочитать клиент. Нужна ссылка CSQTT или JSON Connector")
 }
 func (p *profile) validate() error {
+	if p.Mode == "" {
+		p.Mode = "csqtt"
+	}
+	if p.Mode != "csqtt" && p.Mode != "srtp" {
+		return errors.New("Поддерживаются CSQTT и SRTP")
+	}
+	if p.Mode == "srtp" {
+		if _, err := parseWireGuard(p.WGQuickConfig); err != nil {
+			return err
+		}
+	}
+
 	p.Host = strings.Trim(strings.TrimSpace(p.Host), "[]")
 	if len(p.Host) == 0 || len(p.Host) > 253 || p.Port < 1 || p.Port > 65535 {
 		return errors.New("Проверьте адрес и порт сервера")
@@ -122,7 +164,7 @@ func (p *profile) validate() error {
 		}
 	}
 	p.Password = strings.TrimSpace(p.Password)
-	if len(p.Password) == 0 || len(p.Password) > 128 || strings.Contains(p.Password, "|") || controls(p.Password) {
+	if p.Mode != "srtp" && (len(p.Password) == 0 || len(p.Password) > 128 || strings.Contains(p.Password, "|") || controls(p.Password)) {
 		return errors.New("Некорректный пароль CSQTT")
 	}
 	if len(p.Hashes) > 6 || len(p.Token) > 4096 || controls(p.Token) || strings.ContainsAny(p.Token, " \t\r\n") || (p.Token != "" && len(p.Hashes) > 0) {

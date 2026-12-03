@@ -20,12 +20,14 @@ internal data class ClientProfile(val id: String, val config: String) {
     val name get() = json.optString("name", "Мой клиент")
     val host get() = json.optString("host")
     val port get() = json.optInt("port")
+    val mode get() = json.optString("mode", "csqtt").uppercase()
+    val usesDION get() = json.optBoolean("useDION")
     val workers get() = json.optInt("workers", 20)
     val endpoint get() = if (host.contains(':')) "[$host]:$port" else "$host:$port"
     fun withId() = JSONObject(config).put("id", id)
 }
 
-/** All profile secrets and the optional VK cookie are encrypted with an
+/** Profile secrets, VK cookies and DION account tokens are encrypted with an
  * Android Keystore key. Nothing is written to external storage or backup. */
 internal class ClientStore(context: Context) {
     private val preferences = context.getSharedPreferences("connector-private", Context.MODE_PRIVATE)
@@ -72,6 +74,14 @@ internal class ClientStore(context: Context) {
     @Synchronized fun select(id: String) { write(read().put("selected", id)) }
     @Synchronized fun cookie(): String = read().optString("vkCookie")
     @Synchronized fun setCookie(value: String) { write(read().put("vkCookie", value)) }
+    @Synchronized fun dion(): String = read().optString("dionAuthorization")
+    @Synchronized fun setDion(value: String) { write(read().put("dionAuthorization", value)) }
+    @Synchronized fun renewDion(value: String): Boolean = runCatching {
+        val vault = read()
+        val current = vault.optString("dionAuthorization")
+        if (current.isBlank() || JSONObject(current).getString("authorization_id") != JSONObject(value).getString("authorization_id")) false
+        else { write(vault.put("dionAuthorization", value)); true }
+    }.getOrDefault(false)
     fun theme(): String = preferences.getString("theme", "system") ?: "system"
     fun setTheme(value: String) { preferences.edit().putString("theme", value).apply() }
 }

@@ -87,6 +87,9 @@ class MainActivity : ComponentActivity() {
         var editId by remember { mutableStateOf<String?>(null) }
         var settings by remember { mutableStateOf(false) }
         var login by remember { mutableStateOf(false) }
+        var dionLogin by remember { mutableStateOf(false) }
+        var dionClearing by remember { mutableStateOf(false) }
+        var hasDion by remember { mutableStateOf(runCatching { store.dion().isNotBlank() }.getOrDefault(false)) }
         var about by remember { mutableStateOf(false) }
         var hasAccount by remember { mutableStateOf(runCatching { store.cookie().isNotBlank() }.getOrDefault(false)) }
         var pendingConnect by remember { mutableStateOf<String?>(null) }
@@ -189,7 +192,7 @@ class MainActivity : ComponentActivity() {
                         ImportOption("QR-код", Icons.Rounded.QrCodeScanner, Modifier.weight(1f)) { qr.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("QR-код клиента CSQTT")) }
                         ImportOption("Из файла", Icons.Rounded.UploadFile, Modifier.weight(1f)) { file.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
                     }
-                    OutlinedTextField(value = raw, onValueChange = { if (it.length <= 65536) raw = it }, label = { Text("Ссылка CSQTT") }, modifier = Modifier.fillMaxWidth(),
+                    OutlinedTextField(value = raw, onValueChange = { if (it.length <= 65536) raw = it }, label = { Text("Ссылка CSQTT или JSON SRTP") }, modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp), minLines = 2, maxLines = 4)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = { raw = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.take(65536).orEmpty() }) { Icon(Icons.Rounded.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Вставить") }
@@ -223,6 +226,19 @@ class MainActivity : ComponentActivity() {
                     if (hasAccount) OutlinedButton(onClick = { store.setCookie(""); CookieManager.getInstance().removeAllCookies(null); hasAccount = false }) { Text("Выйти из VK") }
                     else Button(onClick = { settings = false; login = true }) { Text("Войти в VK") }
                     HorizontalDivider()
+                    Text("DION Authorization", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (hasDion) "Аккаунт DION сохранён на этом устройстве." else "Войдите для создания звонков. VPN присоединяется отдельным гостем.", color = colors.onSurfaceVariant)
+                    if (hasDion) OutlinedButton(onClick = {
+                        if (busy && profiles.firstOrNull { it.id == state.clientId }?.usesDION == true) stop()
+                        store.setDion(""); clearDionCookies(); hasDion = false; dionClearing = true
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { Mobile.clearDIONAuthorization() } }
+                            finally { dionClearing = false }
+                        }
+                    }) { Text("Выйти из DION") }
+                    else Button(onClick = { settings = false; dionLogin = true }, enabled = !busy && !dionClearing) { Text("Войти в DION") }
+                    if (busy && !hasDion) Text("Отключите VPN перед авторизацией DION", fontSize = 12.sp)
+                    HorizontalDivider()
                     OutlinedButton(onClick = { settings = false; about = true }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Info, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
@@ -231,6 +247,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (about) AboutScreen(onDismiss = { about = false })
+            if (dionLogin) DionLogin(onDismiss = { dionLogin = false }, onComplete = { record ->
+                store.setDion(record); hasDion = true; dionLogin = false; notify("Аккаунт DION сохранён")
+            })
             if (login) VkLogin(onDismiss = { login = false }, onComplete = { cookie -> store.setCookie(cookie); hasAccount = true; login = false; notify("Аккаунт VK сохранён") })
         }
     }

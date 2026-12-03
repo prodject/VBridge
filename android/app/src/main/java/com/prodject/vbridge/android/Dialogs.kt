@@ -34,6 +34,8 @@ import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ClientEditor(config: JSONObject, onDismiss: () -> Unit, onSave: (JSONObject) -> Unit) {
+    var mode by remember(config) { mutableStateOf(config.optString("mode", "csqtt")) }
+    var wgConfig by remember(config) { mutableStateOf(config.optString("wgQuickConfig")) }
     var name by remember(config) { mutableStateOf(config.optString("name", "Мой клиент")) }
     var host by remember(config) { mutableStateOf(config.optString("host")) }
     var port by remember(config) { mutableStateOf(config.optInt("port", 46000).toString()) }
@@ -50,13 +52,24 @@ import org.json.JSONObject
         Column(Modifier.fillMaxWidth().fillMaxHeight().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Настройки клиента", fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            Text("Данные клиента CSQTT", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Данные клиента ${mode.uppercase()}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("csqtt", "srtp").forEach { value ->
+                    FilterChip(selected = mode == value, onClick = {
+                        if (port == "46000" || port == "57000") port = if (value == "srtp") "57000" else "46000"
+                        mode = value
+                    }, label = { Text(value.uppercase()) })
+                }
+            }
             OutlinedTextField(name, { name = it.take(64) }, label = { Text("Название клиента") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(host, { host = it.trim().take(253) }, label = { Text("Адрес сервера") }, modifier = Modifier.weight(1f), singleLine = true)
                 OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Порт") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(95.dp), singleLine = true)
             }
-            OutlinedTextField(password, { password = it.take(128) }, label = { Text("Пароль клиента") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            if (mode == "srtp") OutlinedTextField(wgConfig, { if (it.length <= 32768) wgConfig = it },
+                label = { Text("Конфигурация WireGuard") }, supportingText = { Text("[Interface] и один [Peer] из SRTP-профиля сервера. Стандартный WireGuard без Amnezia-параметров.") },
+                modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 12)
+            else OutlinedTextField(password, { password = it.take(128) }, label = { Text("Пароль клиента") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) { Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Показать или скрыть пароль") } })
             if (token.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
@@ -67,7 +80,7 @@ import org.json.JSONObject
                 Text("DION call")
                 Switch(checked = useDION, onCheckedChange = { useDION = it })
             }
-            if (useDION) Text("При подключении автоматически создаётся анонимный звонок DION со случайным именем. VPN переподключается с новым звонком до истечения гостевой сессии, не позднее чем через 55 минут. Ссылка не нужна.",
+            if (useDION) Text("После входа в DION в настройках аккаунт создаёт звонок, а VPN подключается отдельным гостем со случайным именем. VPN переподключается с новым звонком до истечения гостевой сессии, не позднее чем через 55 минут. Ссылка не нужна.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Параллельные потоки", fontSize = 14.sp); Text(workers.toInt().toString(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
@@ -75,11 +88,11 @@ import org.json.JSONObject
             Text("Сервер может уменьшить число потоков. Дополнительные потоки требуют свободной TURN-квоты и не всегда повышают скорость.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = {
                 val result = JSONObject().put("name", name).put("host", host).put("port", port.toIntOrNull() ?: 0).put("password", password).put("workers", workers.toInt())
-                result.put("useDION", useDION)
+                result.put("useDION", useDION).put("mode", mode).put("wgQuickConfig", wgConfig)
                 if (token.isNotEmpty()) result.put("token", token)
                 else result.put("hashes", JSONArray(hashes.split(Regex("[\\s,]+" )).map { it.trim() }.filter { it.isNotBlank() }))
                 onSave(result)
-            }, enabled = name.isNotBlank() && host.isNotBlank() && password.isNotBlank() && port.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            }, enabled = name.isNotBlank() && host.isNotBlank() && (if (mode == "srtp") wgConfig.isNotBlank() else password.isNotBlank()) && port.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)); Text("  Сохранить клиента")
             }
         }
