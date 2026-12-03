@@ -1234,6 +1234,9 @@ struct ContentView: View {
         let attemptID = connectionPreparationGate.begin()
         connectionPreparationTask = Task { @MainActor in
             do {
+                if profile.useDION && DIONAuthorizationStore.load() == nil {
+                    throw NSError(domain: "DIONAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open Settings → DION Authorization and sign in before connecting."])
+                }
                 let preparedProfile = try await CSQTTConnectionPreparation.prepare(
                     profile, loadToken: { try CSQTTTokenStore.load(for: $0) },
                     createCall: { try await VKCallsStartAPI.createCall(accessToken: $0) }

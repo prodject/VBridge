@@ -1083,6 +1083,8 @@ struct GlobalSettingsView: View {
     @AppStorage("tetherProxyEnabled") private var tetherProxyEnabled = false
     @AppStorage("tetherProxyPort") private var tetherProxyPort = 9000
     @State private var trustedWiFiSummary = TrustedWiFiStorage.summary(TrustedWiFiStorage.load())
+    @State private var showDIONAuthorization = false
+    @State private var dionAuthorizationStatus = DIONAuthorizationStore.statusText()
     @State private var showVKAuthorization = false
     @State private var vkAuthorizationStatus = VKCookieStore.statusText()
     @AppStorage("vkUseAccountAuth") private var useVKAccountAuth = VKCookieStore.accountAuthEnabled
@@ -1196,6 +1198,16 @@ struct GlobalSettingsView: View {
                             .foregroundColor(.secondary)
                     }
                 }
+                Button {
+                    showDIONAuthorization = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("DION Authorization")
+                        Text(dionAuthorizationStatus)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
             }
             if SharedLogger.isDegradedResignedBuild {
                 Section {
@@ -1288,9 +1300,13 @@ struct GlobalSettingsView: View {
                 onCancel: {}
             )
         }
+        .sheet(isPresented: $showDIONAuthorization) {
+            DIONAuthorizationView { dionAuthorizationStatus = DIONAuthorizationStore.statusText() }
+        }
         .onAppear {
             trustedWiFiSummary = TrustedWiFiStorage.summary(TrustedWiFiStorage.load())
             vkAuthorizationStatus = VKCookieStore.statusText()
+            dionAuthorizationStatus = DIONAuthorizationStore.statusText()
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }

@@ -38,6 +38,7 @@ const (
 )
 
 type tunnelStartConfiguration struct {
+	DIONAuthorizationJSON   string      `json:"dionAuthorizationJSON"`
 	UseVKCookieAuth         bool        `json:"useVKCookieAuth"`
 	VKCookieHeader          string      `json:"vkCookieHeader"`
 	VKCookieExpiry          float64     `json:"vkCookieExpiry"`
@@ -145,6 +146,7 @@ func main() {
 	mux.HandleFunc("/v1/tunnel/start", server.handleStart)
 	mux.HandleFunc("/v1/tunnel/stop", server.handleStop)
 	mux.HandleFunc("/v1/tunnel/status", server.handleStatus)
+	mux.HandleFunc("/v1/dion/logout", server.handleDIONLogout)
 
 	httpServer := &http.Server{
 		Addr:              listenAddress,
@@ -325,6 +327,13 @@ func startTunnel(ctx context.Context, cfg tunnelStartConfiguration) (*activeTunn
 		return nil, proxy.ErrVKCookieRejected
 	}
 	proxy.SetVKCookieAuth(cfg.UseVKCookieAuth, cfg.VKCookieHeader, []string{cfg.VKLink})
+	if cfg.VKLink == proxy.DIONAutoLink {
+		if err := configureHelperDION(cfg.DIONAuthorizationJSON); err != nil {
+			return nil, err
+		}
+	} else {
+		proxy.ClearDIONAuthorization()
+	}
 
 	switch cfg.TransportMode {
 	case "csqtt":

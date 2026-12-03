@@ -87,17 +87,20 @@ func GetDIONCreds(ctx context.Context, link string) (*TURNCreds, error) {
 }
 
 type dionConnector struct {
-	client   *http.Client
-	api, web string
-	dialer   *websocket.Dialer
-	close    func()
+	client        *http.Client
+	api, web      string
+	dialer        *websocket.Dialer
+	close         func()
+	creatorAccess func(context.Context) (string, error)
 }
 
 func newDIONConnector() *dionConnector {
 	jar, _ := cookiejar.New(nil)
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: DialControl}
 	transport := &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}
-	return &dionConnector{client: &http.Client{Transport: transport, Jar: jar, Timeout: 15 * time.Second}, api: "https://api.dion.vc", web: "https://dion.vc", dialer: &websocket.Dialer{NetDialContext: dialer.DialContext, HandshakeTimeout: 10 * time.Second}, close: transport.CloseIdleConnections}
+	c := &dionConnector{client: &http.Client{Transport: transport, Jar: jar, Timeout: 15 * time.Second}, api: "https://api.dion.vc", web: "https://dion.vc", dialer: &websocket.Dialer{NetDialContext: dialer.DialContext, HandshakeTimeout: 10 * time.Second}, close: transport.CloseIdleConnections}
+	c.creatorAccess = func(ctx context.Context) (string, error) { return dionCreator.access(ctx, c.client, c.api) }
+	return c
 }
 
 func dionHeaders(req *http.Request, token string) {
@@ -161,7 +164,7 @@ func (c *dionConnector) request(ctx context.Context, method, endpoint, token str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("DION: guest access failed (HTTP %d); check the room and guest permissions", resp.StatusCode)
+		return fmt.Errorf("DION: API request rejected (HTTP %d); check authorization and call permissions", resp.StatusCode)
 	}
 	if out == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
@@ -223,39 +226,42 @@ func dionJWTExpiry(token string) (time.Time, bool) {
 }
 
 func (c *dionConnector) createRoom(ctx context.Context) (*dionRoom, error) {
-	name := randomDIONName()
-	var auth struct {
-		AccessToken string `json:"access_token"`
+	if c.creatorAccess == nil {
+		return nil, ErrDIONAuthorization
 	}
-	// Deliberately omit event_id: a cold anonymous identity precedes the call.
-	// Each new call gets a cold guest. Do not send a previous room's refresh
-	// cookie or let a new registration rotate that room's cookie identity.
-	guestConnector := *c
-	guestClient := *c.client
-	guestClient.Jar = nil
-	guestConnector.client = &guestClient
-	if err := guestConnector.request(ctx, "POST", c.api+"/platform/v1/users/register/guest", "", map[string]string{"name": name}, &auth); err != nil {
-		return nil, fmt.Errorf("DION: guest registration: %w", err)
-	}
-	if auth.AccessToken == "" {
-		return nil, errors.New("DION: guest access token is missing")
-	}
-	if expiry, ok := dionJWTExpiry(auth.AccessToken); ok && !time.Now().UTC().Add(2*dionTokenSafetyMargin).Before(expiry) {
-		return nil, errors.New("DION: anonymous token expires too soon; reconnect to request a new identity")
+	creator, err := c.creatorAccess(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var event struct {
 		ID   string `json:"id"`
 		Slug string `json:"slug"`
 	}
-	// Do not retry or fall back to another POST after an ambiguous timeout:
-	// the service may already have created a room despite a lost response.
-	if err := c.request(ctx, "POST", c.api+"/conference/v1/events", auth.AccessToken, map[string]string{"type": "temporary"}, &event); err != nil {
+	// Never replay room creation after an ambiguous failure.
+	if err := c.request(ctx, "POST", c.api+"/conference/v1/events", creator, map[string]string{"type": "temporary"}, &event); err != nil {
 		return nil, fmt.Errorf("DION: temporary call creation: %w", err)
 	}
 	if event.ID == "" {
 		return nil, errors.New("DION: temporary call response has no event ID")
 	}
-	return &dionRoom{id: event.ID, slug: event.Slug, token: auth.AccessToken, name: name}, nil
+	name := randomDIONName()
+	var guest struct {
+		AccessToken string `json:"access_token"`
+	}
+	guestConnector := *c
+	guestClient := *c.client
+	guestClient.Jar = nil
+	guestConnector.client = &guestClient
+	if err := guestConnector.request(ctx, "POST", c.api+"/platform/v1/users/register/guest", "", map[string]string{"event_id": event.ID, "name": name}, &guest); err != nil {
+		return nil, fmt.Errorf("DION: guest registration: %w", err)
+	}
+	if guest.AccessToken == "" {
+		return nil, errors.New("DION: guest access token is missing")
+	}
+	if expiry, ok := dionJWTExpiry(guest.AccessToken); ok && !time.Now().UTC().Add(2*dionTokenSafetyMargin).Before(expiry) {
+		return nil, errors.New("DION: guest token expires too soon; reconnect to request a new identity")
+	}
+	return &dionRoom{id: event.ID, slug: event.Slug, token: guest.AccessToken, name: name}, nil
 }
 
 func (c *dionConnector) connectRoom(ctx context.Context, room *dionRoom) (*TURNCreds, error) {

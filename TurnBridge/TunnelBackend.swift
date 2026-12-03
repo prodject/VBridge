@@ -115,6 +115,7 @@ struct TunnelStartConfiguration: Codable {
     // Encoded only for the loopback helper request, never provider preferences.
     var vkCookieHeader: String? = nil
     var vkCookieExpiry: Double? = nil
+    var dionAuthorizationJSON: String? = nil
 
     var normalizedWgQuickConfig: String {
         Self.normalizedWgQuickConfig(wgQuickConfig, listenAddr: listenAddr)
@@ -166,6 +167,9 @@ struct TunnelStartConfiguration: Codable {
 
         if useVKCookieAuth, let authorizationID = VKCookieStore.authorizationID {
             configuration["vbridgeVKAuthorizationID"] = authorizationID
+        }
+        if vkLink == "dion:auto", let authorization = DIONAuthorizationStore.load() {
+            configuration["vbridgeDIONAuthorizationID"] = authorization.authorizationID
         }
         if let seededTURN {
             configuration["seededTURN"] = seededTURN.providerConfiguration
@@ -559,6 +563,12 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                 }
                 options = ["vkCookieHeader": stored.cookieHeader as NSString,
                            "vkCookieExpiry": NSNumber(value: stored.expiry.timeIntervalSince1970)]
+            }
+            if recoveryConfiguration?.providerConfiguration?["vkLink"] as? String == "dion:auto" {
+                guard let authorization = DIONAuthorizationStore.load(), let json = authorization.json else {
+                    throw NSError(domain: "DIONAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open Settings → DION Authorization and sign in."])
+                }
+                options = (options ?? [:]).merging(["dionAuthorization": json as NSString]) { _, new in new }
             }
             try session.startVPNTunnel(options: options)
             scheduleProviderLaunchProbe(session)

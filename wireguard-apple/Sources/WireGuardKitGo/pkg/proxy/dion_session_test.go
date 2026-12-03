@@ -46,8 +46,8 @@ func (f *dionSessionFixture) serve(w http.ResponseWriter, r *http.Request) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			f.t.Error("invalid guest JSON")
 		}
-		if _, present := body["event_id"]; present {
-			f.t.Error("cold guest registration included event_id")
+		if eventID, _ := body["event_id"].(string); !strings.HasPrefix(eventID, "room-") {
+			f.t.Error("guest did not join the account-created call")
 		}
 		name, _ := body["name"].(string)
 		if !strings.HasPrefix(name, "Guest_") || len(name) != 18 {
@@ -77,8 +77,8 @@ func (f *dionSessionFixture) serve(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" {
 			f.t.Error("new call reused previous guest cookies")
 		}
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || len(r.Header.Get("Authorization")) <= len("Bearer ") {
-			f.t.Error("creation omitted guest bearer")
+		if r.Header.Get("Authorization") != "Bearer creator-account" {
+			f.t.Error("room creation did not use creator account")
 		}
 		f.mu.Lock()
 		f.creates++
@@ -101,6 +101,9 @@ func (f *dionSessionFixture) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"id": fmt.Sprintf("room-%d", n), "slug": fmt.Sprintf("slug-%d", n)})
 	case "/conference/v1/connect/wss":
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "creator-account" {
+			f.t.Error("creator token leaked into guest signaling")
+		}
 		json.NewEncoder(w).Encode(map[string]string{"url": "ws" + strings.TrimPrefix(f.server.URL, "http") + "/socket?token=" + url.QueryEscape(token)})
 	case "/socket":
 		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -144,6 +147,7 @@ func (f *dionSessionFixture) session(age time.Duration, onRotate func(), onFatal
 	base, _ := url.Parse(f.server.URL)
 	client.Jar.SetCookies(base, []*http.Cookie{{Name: "vc-refresh-token", Value: "previous-room-cookie", Path: "/"}})
 	c := &dionConnector{client: client, api: f.server.URL, web: f.server.URL, dialer: websocket.DefaultDialer}
+	c.creatorAccess = func(context.Context) (string, error) { return "creator-account", nil }
 	s := newDIONSession(context.Background(), DIONAutoLink, c, age, onRotate, onFatal)
 	f.t.Cleanup(s.Close)
 	return s
@@ -289,7 +293,7 @@ func TestDIONCreationErrorDoesNotRetryMutationOrFallBack(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.creates != 1 || len(f.names) != 1 {
+	if f.creates != 1 || len(f.names) != 0 {
 		t.Fatal("failed creation was retried and could duplicate rooms")
 	}
 }
@@ -420,7 +424,7 @@ func TestDIONJWTExpiryShortensCallDeadline(t *testing.T) {
 	}
 }
 
-func TestDIONNearExpiryJWTRejectedBeforeRoomCreation(t *testing.T) {
+func TestDIONNearExpiryGuestJWTRejectedBeforeJoining(t *testing.T) {
 	f := newDIONSessionFixture(t)
 	f.mu.Lock()
 	f.guestTTL = 30 * time.Second
@@ -433,7 +437,7 @@ func TestDIONNearExpiryJWTRejectedBeforeRoomCreation(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.creates != 0 || len(f.names) != 1 {
-		t.Fatal("short-lived token created a room or triggered a creation storm")
+	if f.creates != 1 || len(f.names) != 1 {
+		t.Fatal("short-lived guest token triggered another room creation")
 	}
 }

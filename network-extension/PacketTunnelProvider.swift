@@ -762,6 +762,26 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         } else {
             "".withCString { cookie in "[]".withCString { VBridgeWGSetVKCookieAuth(0, cookie, $0) } }
         }
+        if providerConfiguration["vkLink"] as? String == "dion:auto" {
+            guard let id = providerConfiguration["vbridgeDIONAuthorizationID"] as? String else {
+                finishStartTunnel(NSError(domain: "DIONAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "Sign in through Settings → DION Authorization."]), stage: "dion_session_required")
+                return
+            }
+            // Prefer the extension's latest refresh token over the app's initial copy.
+            var record = ProviderDIONSessionStore.load(authorizationID: id)
+            if record == nil, let raw = options?["dionAuthorization"] as? String,
+               let data = raw.data(using: .utf8),
+               let supplied = try? JSONDecoder().decode(DIONAuthorizationRecord.self, from: data),
+               supplied.authorizationID == id, supplied.isValid,
+               ProviderDIONSessionStore.save(supplied) { record = supplied }
+            guard let record, let json = record.json,
+                  json.withCString({ VBridgeWGSetDIONAuthorization($0, vbridgeSaveDIONAuthorization) }) == 1 else {
+                finishStartTunnel(NSError(domain: "DIONAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "DION session is unavailable. Sign in again in Settings."]), stage: "dion_session_required")
+                return
+            }
+        } else {
+            "".withCString { _ = VBridgeWGSetDIONAuthorization($0, nil) }
+        }
         let isWDTT = transportMode == "wdtt"
         let isCSQTT = transportMode == "csqtt"
         traceStartTunnel("transport mode resolved mode=\(transportMode) isWDTT=\(isWDTT) isCSQTT=\(isCSQTT)")
@@ -1626,6 +1646,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let completionHandler = completionHandler else { return }
 
         if let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any] {
+            if request["command"] as? String == "clear_dion_session",
+               let id = request["authorization_id"] as? String,
+               ProviderDIONSessionStore.load(authorizationID: id) != nil {
+                ProviderDIONSessionStore.clear()
+                "".withCString { _ = VBridgeWGSetDIONAuthorization($0, nil) }
+                completionHandler(Data("ok".utf8))
+                cancelTunnelWithError(NSError(domain: "DIONAuthorization", code: 1, userInfo: [NSLocalizedDescriptionKey: "Signed out of DION."]))
+                return
+            }
             if request["command"] as? String == "clear_vk_session",
                let authorizationID = request["authorization_id"] as? String {
                 if ProviderVKSessionStore.load(authorizationID: authorizationID) != nil { ProviderVKSessionStore.clear() }

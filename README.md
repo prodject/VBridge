@@ -34,14 +34,24 @@ The project is based on the repositories listed in the **Acknowledgments** secti
 ## DION call connector
 
 Enable **DION call** below **VK Call** in the client settings. Connecting the
-VPN requests a new anonymous DION guest with a random name and creates a new
-temporary room automatically; no call link or DION account is requested.
+VPN uses a signed-in DION creator account to create a temporary room, then
+registers a separate guest with a random name to join it. On Apple clients,
+sign in once through **Settings → DION Authorization**, directly below
+**VK Authorization**. The browser validates that this is an account rather
+than a guest; passwords are not stored. Account tokens are stored in Keychain
+on Apple, transferred to the extension only through start options, and refreshed
+by the extension as the single owner. Its latest refresh token is retained across
+VPN restarts without requiring an App Group. The macOS privileged helper keeps
+its renewed tokens in a root-owned 0600 file. Signing out revokes the local
+binding and stops its active VPN session. Android's account authorization UI is
+not yet available; automatic DION creation there returns a sign-in error.
 The original VK calls/token remain on this device for switching back.
 Apple and Android clients share the Go connector. DION never falls back to
 VK login, captcha or VK credential caches.
 
 Each VPN connection owns one DION call shared by its TURN workers and
-credential refreshes. Its signaling socket stays open until replacement or
+credential refreshes. The creator account creates replacement calls at rotation;
+the account token is never used as the guest's signaling token. Its signaling socket stays open until replacement or
 disconnect; signaling loss reconnects to the same call. The call's elapsed-time deadline triggers a reconnect
 through a newly created anonymous call within **55 minutes**, or earlier when
 the guest JWT declares a sooner expiration (with a safety margin). This is a local
@@ -62,7 +72,7 @@ that VK mode on another device.
 **Compatibility:** the connector requires plain `turn:` credentials permitting
 relay to the configured VPS, preserving the advertised UDP/TCP transport.
 STUN-only and TURN-TLS-only responses return an explicit error. This does not
-implement a DION SFU/video tunnel. Real room creation, TURN permission to an
+implement a DION SFU/video tunnel. Authenticated room creation after browser sign-in, TURN permission to an
 arbitrary VPS, call keepalive without media exchange and long-running VPN
 rotation still need end-to-end verification. Updated lifecycle tests run in
 GitHub Actions and gate release builds.

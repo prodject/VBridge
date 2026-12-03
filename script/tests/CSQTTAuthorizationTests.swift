@@ -253,6 +253,14 @@ private struct Tests {
         try check(!cachedSession.isValid(for: "session-a", now: Date().addingTimeInterval(120)), "System restart rejects an expired provider session")
         let invalidSession = ProviderVKSessionStore.Session(authorizationID: "session-a", cookieHeader: "remixsid=test\nInjected: header", expiry: Date().addingTimeInterval(60))
         try check(!invalidSession.isValid(for: "session-a"), "Stored session validation rejects header injection")
+        let dionAuthorization = DIONAuthorizationRecord(authorizationID: "owner", accessToken: "access", refreshToken: "refresh", refreshExpiresAt: Date().addingTimeInterval(60).timeIntervalSince1970)
+        try check(dionAuthorization.isValid, "DION account tokens accepted")
+        let dionAuthRoundTrip = try JSONDecoder().decode(DIONAuthorizationRecord.self, from: JSONEncoder().encode(dionAuthorization))
+        try check(dionAuthRoundTrip == dionAuthorization, "DION refresh state survives secure handoff")
+        let invalidDIONAuthorization = DIONAuthorizationRecord(authorizationID: "owner", accessToken: "access\nInjected: header", refreshToken: "refresh", refreshExpiresAt: nil)
+        try check(!invalidDIONAuthorization.isWellFormed, "DION authorization rejects header injection")
+        let expiredDIONAuthorization = DIONAuthorizationRecord(authorizationID: "owner", accessToken: "access", refreshToken: "refresh", refreshExpiresAt: 1)
+        try check(!expiredDIONAuthorization.isValid && expiredDIONAuthorization.isWellFormed, "Stale initial copy identifies the newer provider-owned authorization without being valid for refresh")
         print("CSQTT VK authorization: \(checks) checks passed")
     }
 }

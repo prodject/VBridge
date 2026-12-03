@@ -112,7 +112,8 @@ struct VBridge: App {
             seededTURN: seededTURN,
             useVKCookieAuth: !vkLink.lowercased().hasPrefix("dion:") && transportMode != .wg && VKCookieStore.accountAuthEnabled,
             vkCookieHeader: !vkLink.lowercased().hasPrefix("dion:") && transportMode != .wg && VKCookieStore.accountAuthEnabled ? VKCookieStore.validHeader() : nil,
-            vkCookieExpiry: VKCookieStore.load()?.expiry.timeIntervalSince1970
+            vkCookieExpiry: VKCookieStore.load()?.expiry.timeIntervalSince1970,
+            dionAuthorizationJSON: vkLink == "dion:auto" ? DIONAuthorizationStore.load()?.json : nil
         )
         tunnelBackend.start(configuration, completionHandler: completionHandler)
     }

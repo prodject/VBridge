@@ -102,6 +102,7 @@
 		A706130E2F7F259C0090BDC7 /* Exceptions for "VBridge" folder in "network-extension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+                DIONAuthorizationRecord.swift,
 				SharedLogger.swift,
 				VBridgeLiveActivity.swift,
 			);

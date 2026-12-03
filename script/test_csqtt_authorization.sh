@@ -9,5 +9,8 @@ swiftc "$project_root/TurnBridge/VKCookieStore.swift" "$project_root/TurnBridge/
     "$project_root/TurnBridge/VKCallsStartAPI.swift" \
     "$project_root/TurnBridge/CSQTTConnectionPreparation.swift" \
     "$project_root/network-extension/ProviderVKSessionStore.swift" \
+    "$project_root/TurnBridge/DIONAuthorizationRecord.swift" \
+    "$project_root/TurnBridge/DIONAuthorizationStore.swift" \
+    "$project_root/network-extension/ProviderDIONSessionStore.swift" \
     "$project_root/script/tests/CSQTTAuthorizationTests.swift" -o "$test_directory/tests"
 "$test_directory/tests"
