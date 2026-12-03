@@ -6,13 +6,14 @@ struct DIONAuthorizationView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var status = "Sign in to your DION account to create calls. VPN connections join as separate guests."
     @State private var error: String?
+    @State private var captureRequest = 0
     @State private var showBrowser = DIONAuthorizationStore.load() == nil
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if showBrowser {
-                    DIONAuthorizationWebView(onSession: { record in
+                    DIONAuthorizationWebView(captureRequest: captureRequest, onSession: { record in
                         guard DIONAuthorizationStore.save(record) else {
                             error = "The DION session could not be saved in Keychain."
                             return false
@@ -43,7 +44,12 @@ struct DIONAuthorizationView: View {
             }
             .navigationTitle("DION Authorization")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if showBrowser { Button("Save session") { captureRequest += 1 } }
+                }
+            }
             .alert("DION Authorization", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK", role: .cancel) { error = nil }
             } message: { Text(error ?? "") }
@@ -52,6 +58,7 @@ struct DIONAuthorizationView: View {
 }
 
 private struct DIONAuthorizationWebView: UIViewRepresentable {
+    let captureRequest: Int
     let onSession: (DIONAuthorizationRecord) -> Bool
     let onStatus: (String) -> Void
 
@@ -59,18 +66,33 @@ private struct DIONAuthorizationWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.preferredContentMode = .desktop
+        config.userContentController.add(context.coordinator, name: DIONAuthorizationCapture.messageName)
+        config.userContentController.addUserScript(WKUserScript(
+            source: DIONAuthorizationCapture.tokenCaptureScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let view = WKWebView(frame: .zero, configuration: config)
+        view.customUserAgent = DIONAuthorizationCapture.desktopUserAgent
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         context.coordinator.webView = view
+        config.websiteDataStore.httpCookieStore.add(context.coordinator)
         view.load(URLRequest(url: URL(string: "https://dion.vc/")!))
         context.coordinator.start()
         return view
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) { coordinator.stop() }
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if context.coordinator.captureRequest != captureRequest {
+            context.coordinator.captureRequest = captureRequest
+            context.coordinator.harvest()
+        }
+    }
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.websiteDataStore.httpCookieStore.remove(coordinator)
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: DIONAuthorizationCapture.messageName)
+        coordinator.stop()
+    }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPCookieStoreObserver, WKScriptMessageHandler {
         weak var webView: WKWebView?
         let onSession: (DIONAuthorizationRecord) -> Bool
         let onStatus: (String) -> Void
@@ -80,6 +102,8 @@ private struct DIONAuthorizationWebView: UIViewRepresentable {
         var validating = false
         var stopped = false
         var rejectedToken: String?
+        var captureRequest = 0
+        var captured: DIONAuthorizationCapture.Tokens?
         let session = URLSession(configuration: .ephemeral)
 
         init(onSession: @escaping (DIONAuthorizationRecord) -> Bool, onStatus: @escaping (String) -> Void) {
@@ -97,21 +121,32 @@ private struct DIONAuthorizationWebView: UIViewRepresentable {
             return nil
         }
 
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+            DispatchQueue.main.async { [weak self] in self?.harvest() }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard !stopped, message.name == DIONAuthorizationCapture.messageName,
+                  message.frameInfo.securityOrigin.protocol == "https",
+                  [0, 443].contains(message.frameInfo.securityOrigin.port),
+                  DIONAuthorizationCapture.trustedHost(message.frameInfo.securityOrigin.host),
+                  let body = message.body as? [String: Any],
+                  let tokens = DIONAuthorizationCapture.tokens(from: body) else { return }
+            captured = tokens
+            harvest()
+        }
+
         func harvest() {
             guard !stopped, !finished, !validating, let store = webView?.configuration.websiteDataStore.httpCookieStore else { return }
             validating = true
             store.getAllCookies { [weak self] cookies in
                 guard let self, !self.stopped else { return }
-                let trusted = cookies.filter {
-                    let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-                    return domain == "dion.vc" || domain == "api.dion.vc"
-                }.sorted {
-                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).count <
-                        $1.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).count
+                guard let candidate = DIONAuthorizationCapture.candidate(cookies: cookies, captured: self.captured) else {
+                    self.validating = false
+                    self.onStatus("Complete DION sign-in. Your session will be saved automatically; you can also tap Save session.")
+                    return
                 }
-                guard let access = trusted.first(where: { $0.name == "vc-access-token" }),
-                      let refresh = trusted.first(where: { $0.name == "vc-refresh-token" }),
-                      !access.value.isEmpty, !refresh.value.isEmpty, access.value != self.rejectedToken else {
+                guard candidate.access != self.rejectedToken else {
                     self.validating = false
                     return
                 }
@@ -121,34 +156,38 @@ private struct DIONAuthorizationWebView: UIViewRepresentable {
                     defer { self.validating = false }
                     var request = URLRequest(url: URL(string: "https://api.dion.vc/platform/v1/whoami")!)
                     request.timeoutInterval = 15
-                    request.setValue("Bearer \(access.value)", forHTTPHeaderField: "Authorization")
+                    request.setValue("Bearer \(candidate.access)", forHTTPHeaderField: "Authorization")
                     request.setValue("https://dion.vc", forHTTPHeaderField: "Origin")
+                    request.setValue("https://dion.vc/", forHTTPHeaderField: "Referer")
+                    request.setValue(DIONAuthorizationCapture.desktopUserAgent, forHTTPHeaderField: "User-Agent")
+                    request.setValue("application/json", forHTTPHeaderField: "Accept")
                     do {
                         let (data, response) = try await self.session.data(for: request)
                         guard !Task.isCancelled, !self.stopped else { return }
                         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                            self.onStatus("Unable to verify DION now. Please try again.")
+                            self.onStatus("Unable to verify DION now. Tap Save session to retry.")
                             return
                         }
-                        guard object?["is_authorized"] as? Bool == true,
-                              object?["is_guest"] as? Bool == false else {
-                            self.rejectedToken = access.value
+                        guard let authorized = object?["is_authorized"] as? Bool,
+                              let guest = object?["is_guest"] as? Bool else {
+                            self.onStatus("Unable to verify the DION response. Tap Save session to retry.")
+                            return
+                        }
+                        guard authorized && !guest else {
+                            self.rejectedToken = candidate.access
                             self.onStatus("Sign in to a DION account. A guest session cannot create calls.")
                             return
                         }
-                        let record = DIONAuthorizationRecord(authorizationID: UUID().uuidString,
-                            accessToken: access.value, refreshToken: refresh.value,
-                            refreshExpiresAt: refresh.expiresDate?.timeIntervalSince1970)
-                        guard record.isValid else { self.onStatus("DION session expired. Sign in again."); return }
-                        // The web page may have refreshed while whoami was in flight.
                         let latest: [HTTPCookie] = await withCheckedContinuation { continuation in
                             store.getAllCookies { continuation.resume(returning: $0) }
                         }
                         guard !Task.isCancelled, !self.stopped,
-                              latest.contains(where: { $0.name == access.name && $0.domain == access.domain && $0.value == access.value }),
-                              latest.contains(where: { $0.name == refresh.name && $0.domain == refresh.domain && $0.value == refresh.value }) else { return }
-                        // Pause the browser before handing its single-use refresh token to the VPN.
+                              DIONAuthorizationCapture.candidate(cookies: latest, captured: self.captured) == candidate else { return }
+                        let record = DIONAuthorizationRecord(authorizationID: UUID().uuidString,
+                            accessToken: candidate.access, refreshToken: candidate.refresh,
+                            refreshExpiresAt: candidate.refreshExpiresAt)
+                        guard record.isValid else { self.onStatus("DION session expired. Sign in again."); return }
                         if self.onSession(record) {
                             self.finished = true
                             self.webView?.stopLoading()
@@ -156,7 +195,7 @@ private struct DIONAuthorizationWebView: UIViewRepresentable {
                             self.stop()
                         }
                     } catch {
-                        if !Task.isCancelled { self.onStatus("Unable to verify DION now. Please try again.") }
+                        if !Task.isCancelled { self.onStatus("Unable to verify DION now. Tap Save session to retry.") }
                     }
                 }
             }
