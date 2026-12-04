@@ -68,8 +68,10 @@ export ANDROID_HOME=/path/to/android-sdk
 The local development APK is `app/build/outputs/apk/debug/app-debug.apk`.
 The stable application ID is `com.prodject.vbridge.connector.preview`, retained
 from the first device builds so existing installations can update in place.
-The app version is set in `gradle.properties` (currently 1.0.0). CI uses a
-monotonically increasing version code: 1,000,000 + the workflow run number.
+Release CI passes the same computed VBridge version (`3.25`, `3.26`, etc.)
+to Android's `versionName` and the APK filename. `gradle.properties` contains
+only the local fallback (`3.0`). The Android version code remains monotonically
+increasing: 1,000,000 + the workflow run number, preserving installed updates.
 
 For a signed distribution build, set `ANDROID_KEYSTORE_PATH`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`,

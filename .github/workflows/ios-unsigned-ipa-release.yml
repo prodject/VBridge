@@ -604,7 +604,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease -PappBuild="$((1000000 + GITHUB_RUN_NUMBER))"
+        run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease -PappVersion="$APP_VERSION" -PappBuild="$((1000000 + GITHUB_RUN_NUMBER))"
       - name: Verify APK signature and stable signing identity
         env:
           EXPECTED_SIGNER: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
@@ -618,9 +618,8 @@ jobs:
         id: android_package
         run: |
           set -euo pipefail
-          ANDROID_VERSION="$(sed -n 's/^appVersion=//p' android/gradle.properties)"
-          test -n "$ANDROID_VERSION"
-          APK_FILENAME="vbridge-android-${ANDROID_VERSION}-${GITHUB_RUN_NUMBER}.apk"
+          : "${APP_VERSION:?Missing shared VBridge release version}"
+          APK_FILENAME="vbridge-android-${APP_VERSION}-${GITHUB_RUN_NUMBER}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$APK_FILENAME"
           echo "filename=$APK_FILENAME" >> "$GITHUB_OUTPUT"
       - name: Attach signed Android APK to shared pre-release
