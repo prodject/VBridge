@@ -13,6 +13,11 @@ or PolyForm-licensed Android source is copied into this application.
   traffic totals, active streams, local diagnostics and network-change recovery.
   The persistent VPN notification offers disconnect and reconnect actions.
 - Device-local VK sign-in and token-based call creation for links carrying tokens.
+- Update checks on launch and from Settings, including published GitHub
+  pre-releases with a ready Android APK. The app downloads the selected APK,
+  verifies its package, build, signing certificate and available SHA-256 digest,
+  then opens Android's installer. Installation requires the system's normal
+  permission and confirmation; profiles remain in the existing application.
 - About page with project links and credits, plus the VBridge app icon.
 - Light, dark and system themes. Profiles and VK cookies are encrypted using
   Android Keystore; Android backup is disabled. Imports never auto-connect.
@@ -44,7 +49,9 @@ needed, and authorize DION separately in Settings.
 
 
 Sign in through **Settings → DION Authorization** before enabling DION Call.
-The browser opens DION's standalone passport. Saving stops the browser before
+The browser opens DION's standalone passport at `/auth/`, starting with email
+selection before the password step. A redirect alone never marks login complete;
+only native account verification during saving confirms authorization. Saving stops the browser before
 native refresh/verification; guest accounts cannot be saved as creators. The
 creator account makes temporary rooms, while the VPN joins as a separate guest
 with a random name. Both CSQTT and SRTP use the shared 55-minute rotation policy

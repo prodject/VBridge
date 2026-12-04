@@ -4,7 +4,7 @@ import Foundation
 enum DIONAuthorizationCapture {
     static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     // The passport is separate from the video client and its browser/WebRTC gate.
-    static let signInURL = URL(string: "https://dion.vc/auth/login?referrer=https%3A%2F%2Fdion.vc%2F")!
+    static let signInURL = URL(string: "https://dion.vc/auth/?referrer=https%3A%2F%2Fdion.vc%2F")!
     static let messageName = "vbridgeDIONAuthorization"
 
     static func trustedHost(_ host: String) -> Bool {

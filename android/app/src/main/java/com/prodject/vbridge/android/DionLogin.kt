@@ -23,7 +23,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.prodject.vbridge.core.mobile.Mobile
 import kotlinx.coroutines.*
 
-private const val DION_SIGN_IN = "https://dion.vc/auth/login?referrer=https%3A%2F%2Fdion.vc%2F"
+// /auth/login is the password step: its email field is intentionally
+// disabled and requires the identity selected on the passport's root page.
+private const val DION_SIGN_IN = "https://dion.vc/auth/?referrer=https%3A%2F%2Fdion.vc%2F"
 private val dionOrigins = listOf("https://dion.vc", "https://api.dion.vc", "https://api-clients.dion.vc", "https://auth.dion.vc")
 
 // Read only DION session cookies. No JavaScript bridge, passwords or arbitrary
@@ -34,7 +36,6 @@ private val dionOrigins = listOf("https://dion.vc", "https://api.dion.vc", "http
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
-    var loginComplete by remember { mutableStateOf(false) }
     val browserBackground = MaterialTheme.colorScheme.background.toArgb()
     var blanked by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     val scope = rememberCoroutineScope()
@@ -63,26 +64,27 @@ private val dionOrigins = listOf("https://dion.vc", "https://api.dion.vc", "http
                                 // passport login rather than replay the old cookie.
                                 error = if (e is TimeoutCancellationException) "Страница входа не остановилась. Повторите вход." else e.message?.take(250) ?: "Не удалось сохранить сессию DION"
                                 clearDionCookies()
-                                loginComplete = false; progress = 0
+                                progress = 0
                                 web?.loadUrl(DION_SIGN_IN)
                             } finally { saving = false; blanked = null }
                         }
                     }) { Text(if (saving) "Сохраняем…" else "Сохранить сессию") }
                 }
                 Text("DION Authorization", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
-                Text("Завершите вход и сохраните сессию. Пароль остаётся на сайте DION.", modifier = Modifier.padding(20.dp))
+                Text("Сначала укажите почту, затем пароль и сохраните сессию. Пароль остаётся на сайте DION.", modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                TextButton(enabled = !saving, onClick = { error = null; progress = 0; web?.loadUrl(DION_SIGN_IN) },
+                    modifier = Modifier.padding(horizontal = 12.dp)) { Text("Изменить почту / начать вход заново") }
                 error?.let { message ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                         Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
                         TextButton(enabled = !saving, onClick = {
-                            error = null; loginComplete = false; progress = 0
+                            error = null; progress = 0
                             web?.loadUrl(DION_SIGN_IN)
                         }) { Text("Повторить") }
                     }
                 }
-                if (loginComplete && !saving) Text("Вход завершён. Нажмите «Сохранить сессию».", modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else if (progress in 0..99 && !loginComplete) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                else if (progress in 0..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
                 AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
                     WebView(context).apply {
                         web = this
@@ -132,10 +134,11 @@ private val dionOrigins = listOf("https://dion.vc", "https://api.dion.vc", "http
                                 if (request == null) return true
                                 if (!request.isForMainFrame || request.url.toString() == "about:blank") return false
                                 val url = request.url
-                                // Remain in the passport after successful sign-in;
-                                // do not open DION's video/browser compatibility gate.
+                                // A root redirect is not proof of authorization.
+                                // Stay in the passport; only native whoami during
+                                // saving may confirm a non-guest account.
                                 if (url.scheme == "https" && url.host == "dion.vc" && url.path == "/") {
-                                    loginComplete = true; progress = 100
+                                    progress = 100
                                     return true
                                 }
                                 val allowed = url.scheme == "https" && dionOrigins.any { it == "https://${url.host}" }

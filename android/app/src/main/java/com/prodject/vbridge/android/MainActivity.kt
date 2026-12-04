@@ -3,6 +3,8 @@ package com.prodject.vbridge.android
 import android.Manifest
 import android.content.Intent
 import android.net.VpnService
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,9 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 
 class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<String?>(null)
@@ -95,8 +101,40 @@ class MainActivity : ComponentActivity() {
         var pendingConnect by remember { mutableStateOf<String?>(null) }
         var exported by remember { mutableStateOf<String?>(null) }
         var delete by remember { mutableStateOf<ClientProfile?>(null) }
+        var availableUpdate by remember { mutableStateOf<AndroidUpdate?>(null) }
+        var checkingUpdate by remember { mutableStateOf(false) }
+        var downloadingUpdate by remember { mutableStateOf(false) }
+        var updateProgress by remember { mutableIntStateOf(0) }
+        var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+        var pendingInstallPath by rememberSaveable { mutableStateOf<String?>(null) }
         val busy = state.phase == ConnectionPhase.CONNECTING || state.phase == ConnectionPhase.CONNECTED
         fun notify(message: String) { scope.launch { snackbar.showSnackbar(message) } }
+        fun checkUpdates(manual: Boolean) {
+            if (checkingUpdate || downloadingUpdate) return
+            checkingUpdate = true
+            scope.launch {
+                try {
+                    val update = withContext(Dispatchers.IO) { AppUpdates.findUpdate() }
+                    availableUpdate = update
+                    if (manual && update == null) notify("Установлена последняя доступная версия")
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (manual) notify(e.message?.take(180) ?: "Не удалось проверить обновления")
+                    ConnectorState.log("Не удалось проверить обновления на GitHub")
+                } finally { checkingUpdate = false }
+            }
+        }
+        fun launchInstaller(path: String) {
+            runCatching { startActivity(AppUpdates.installIntent(this@MainActivity, File(path))) }
+                .onFailure { notify(it.message?.take(180) ?: "Не удалось открыть установщик APK") }
+        }
+        val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val path = pendingInstallPath
+            pendingInstallPath = null
+            if (packageManager.canRequestPackageInstalls() && path != null) launchInstaller(path)
+            else notify("Разрешите VBridge устанавливать обновления и повторите попытку")
+        }
+        LaunchedEffect(Unit) { checkUpdates(manual = false) }
         fun importText(value: String) {
             scope.launch {
                 try {
@@ -221,6 +259,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     HorizontalDivider()
+                    OutlinedButton(onClick = { checkUpdates(manual = true) }, enabled = !checkingUpdate && !downloadingUpdate,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(if (checkingUpdate) "Проверяем обновления…" else "Проверить обновления")
+                    }
+                    HorizontalDivider()
                     Text("Аккаунт VK", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(if (hasAccount) "Аккаунт сохранён на этом устройстве." else "Вход нужен, если владелец звонка запретил анонимные подключения.", color = colors.onSurfaceVariant)
                     if (hasAccount) OutlinedButton(onClick = { store.setCookie(""); CookieManager.getInstance().removeAllCookies(null); hasAccount = false }) { Text("Выйти из VK") }
@@ -245,6 +288,41 @@ class MainActivity : ComponentActivity() {
                         Text("О приложении")
                     }
                 }
+            }
+            availableUpdate?.takeIf { !dionLogin && !login }?.let { update ->
+                AlertDialog(onDismissRequest = { updateDownloadJob?.cancel(); availableUpdate = null },
+                    title = { Text("Доступна VBridge ${update.version}") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(if (downloadingUpdate) "Скачивание обновления: $updateProgress%" else "Скачать новый APK с GitHub и обновить приложение?")
+                            if (downloadingUpdate) LinearProgressIndicator(progress = { updateProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = !downloadingUpdate, onClick = {
+                            downloadingUpdate = true; updateProgress = 0; pendingInstallPath = null
+                            updateDownloadJob = scope.launch {
+                                try {
+                                    val apk = withContext(Dispatchers.IO) {
+                                        AppUpdates.download(this@MainActivity, update) { value ->
+                                            withContext(Dispatchers.Main) { updateProgress = value }
+                                        }
+                                    }
+                                    availableUpdate = null
+                                    if (packageManager.canRequestPackageInstalls()) launchInstaller(apk.absolutePath)
+                                    else {
+                                        pendingInstallPath = apk.absolutePath
+                                        installPermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                                    }
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                    pendingInstallPath = null
+                                    notify(e.message?.take(200) ?: "Не удалось скачать обновление")
+                                } finally { downloadingUpdate = false }
+                            }
+                        }) { Text(if (downloadingUpdate) "Скачиваем…" else "Скачать и обновить") }
+                    },
+                    dismissButton = { TextButton(onClick = { updateDownloadJob?.cancel(); availableUpdate = null }) { Text(if (downloadingUpdate) "Отмена" else "Позже") } })
             }
             if (about) AboutScreen(onDismiss = { about = false })
             if (dionLogin) DionLogin(onDismiss = { dionLogin = false }, onComplete = { record ->
