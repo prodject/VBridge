@@ -154,7 +154,11 @@ func (s *Session) runSRTP(hashes []string, workers int) {
 	if s.cfg.UseDION {
 		link = proxy.DIONAutoLink
 	}
-	p := proxy.NewProxy(proxy.Config{PeerAddr: net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)), VKLink: link, UseSrtp: true, UseDTLS: true, UseUDP: true, NumConns: workers, CredPoolCooldown: 120 * time.Second})
+	useUDP := true
+	if s.cfg.UseUDP != nil {
+		useUDP = *s.cfg.UseUDP
+	}
+	p := proxy.NewProxy(proxy.Config{PeerAddr: net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)), VKLink: link, UseSrtp: true, UseDTLS: true, UseUDP: useUDP, NumConns: workers, CredPoolCooldown: 120 * time.Second})
 	s.mu.Lock()
 	s.transport = p
 	s.mu.Unlock()

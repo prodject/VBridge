@@ -16,6 +16,7 @@ import (
 )
 
 type profile struct {
+	UseUDP        *bool    `json:"useUDP,omitempty"`
 	Mode          string   `json:"mode,omitempty"`
 	WGQuickConfig string   `json:"wgQuickConfig,omitempty"`
 	Name          string   `json:"name"`
@@ -29,15 +30,21 @@ type profile struct {
 	UseDION       bool     `json:"useDION,omitempty"`
 }
 
-// ImportProfile accepts a native encrypted CSQTT link or a Connector JSON
-// export. It never includes the original secret-bearing text in an error.
+// ImportProfile accepts SRTP vkturnproxy/vbridge links, encrypted CSQTT
+// links or a Connector JSON export. It never includes the original secret-bearing text in an error.
 func ImportProfile(raw string) (string, error) {
 	if len(raw) > 65536 {
 		return "", errors.New("Конфигурация слишком большая")
 	}
 	raw = strings.TrimSpace(raw)
 	var p profile
-	if strings.HasPrefix(strings.ToLower(raw), "csqtt://") {
+	if strings.HasPrefix(strings.ToLower(raw), "vkturnproxy://") || strings.HasPrefix(strings.ToLower(raw), "vbridge://") {
+		var err error
+		p, err = importSRTPLink(raw)
+		if err != nil {
+			return "", err
+		}
+	} else if strings.HasPrefix(strings.ToLower(raw), "csqtt://") {
 		body, name, _ := strings.Cut(raw[8:], "#")
 		body, err := url.PathUnescape(body)
 		if err != nil {
@@ -132,7 +139,7 @@ func ImportProfile(raw string) (string, error) {
 }
 
 func invalidProfile() error {
-	return errors.New("Не удалось прочитать клиент. Нужна ссылка CSQTT или JSON Connector")
+	return errors.New("Не удалось прочитать клиент. Нужна ссылка SRTP (vkturnproxy://, vbridge://), CSQTT или JSON Connector")
 }
 func (p *profile) validate() error {
 	if p.Mode == "" {

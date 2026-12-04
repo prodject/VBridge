@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     val parsed = withContext(Dispatchers.Default) { Mobile.importProfile(value) }
                     editor = JSONObject(parsed); editId = null; importing = false; raw = ""
-                } catch (_: Exception) { notify("Не удалось прочитать клиент. Проверьте ссылку CSQTT или JSON-файл") }
+                } catch (_: Exception) { notify("Не удалось прочитать клиент. Поддерживаются ссылки SRTP (vkturnproxy://, vbridge://), CSQTT и JSON-файлы") }
             }
         }
         fun launchConnection(id: String) {
@@ -189,10 +189,10 @@ class MainActivity : ComponentActivity() {
                     Text("Добавить клиента", fontSize = 26.sp, fontWeight = FontWeight.Bold)
                     Text("Отсканируйте QR-код или вставьте ссылку, которую вам прислал владелец сервера.", color = colors.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ImportOption("QR-код", Icons.Rounded.QrCodeScanner, Modifier.weight(1f)) { qr.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("QR-код клиента CSQTT")) }
+                        ImportOption("QR-код", Icons.Rounded.QrCodeScanner, Modifier.weight(1f)) { qr.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("QR-код клиента SRTP / CSQTT")) }
                         ImportOption("Из файла", Icons.Rounded.UploadFile, Modifier.weight(1f)) { file.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
                     }
-                    OutlinedTextField(value = raw, onValueChange = { if (it.length <= 65536) raw = it }, label = { Text("Ссылка CSQTT или JSON SRTP") }, modifier = Modifier.fillMaxWidth(),
+                    OutlinedTextField(value = raw, onValueChange = { if (it.length <= 65536) raw = it }, label = { Text("Ссылка SRTP / CSQTT или JSON") }, modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp), minLines = 2, maxLines = 4)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = { raw = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.take(65536).orEmpty() }) { Icon(Icons.Rounded.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Вставить") }

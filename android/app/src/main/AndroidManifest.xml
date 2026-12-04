@@ -12,7 +12,7 @@
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" /><data android:scheme="csqtt" /></intent-filter>
+                <category android:name="android.intent.category.BROWSABLE" /><data android:scheme="csqtt" /><data android:scheme="vkturnproxy" /><data android:scheme="vbridge" /></intent-filter>
         </activity>
         <service android:name=".ConnectorVpnService" android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="false" android:foregroundServiceType="specialUse">

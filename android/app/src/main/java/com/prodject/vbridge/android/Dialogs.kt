@@ -89,6 +89,7 @@ import org.json.JSONObject
             Button(onClick = {
                 val result = JSONObject().put("name", name).put("host", host).put("port", port.toIntOrNull() ?: 0).put("password", password).put("workers", workers.toInt())
                 result.put("useDION", useDION).put("mode", mode).put("wgQuickConfig", wgConfig)
+                if (config.has("useUDP")) result.put("useUDP", config.getBoolean("useUDP"))
                 if (token.isNotEmpty()) result.put("token", token)
                 else result.put("hashes", JSONArray(hashes.split(Regex("[\\s,]+" )).map { it.trim() }.filter { it.isNotBlank() }))
                 onSave(result)
