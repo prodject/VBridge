@@ -51,7 +51,15 @@ needed, and authorize DION separately in Settings.
 Sign in through **Settings → DION Authorization** before enabling DION Call.
 The browser opens DION's standalone passport at `/auth/`, starting with email
 selection before the password step. A redirect alone never marks login complete;
-only native account verification during saving confirms authorization. Saving stops the browser before
+only native account verification during saving confirms authorization.
+Each new sign-in clears DION's browser cookies, local/session storage and cached
+site data before loading the passport; encrypted account storage and VK login
+are retained. Reset waits for cookie removal before navigating. A cancelled
+return-to-home redirect now verifies/saves a received account session or starts
+one bounded recovery instead of leaving the SPA on its spinner. If an editable
+login form does not appear within 30 seconds, the app retries once with a fresh
+browser session and then shows a native error with an explicit restart action.
+ Saving stops the browser before
 native refresh/verification; guest accounts cannot be saved as creators. The
 creator account makes temporary rooms, while the VPN joins as a separate guest
 with a random name. Both CSQTT and SRTP use the shared 55-minute rotation policy
