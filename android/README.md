@@ -12,6 +12,14 @@ or PolyForm-licensed Android source is copied into this application.
 - Android `VpnService`, foreground notification with disconnect action, session
   traffic totals, active streams, local diagnostics and network-change recovery.
   The persistent VPN notification offers disconnect and reconnect actions.
+- Detailed native transport logs (DION API status/timing, room link, TURN and
+  DTLS/SRTP setup, WireGuard events), with an export/share icon in the journal.
+  The journal retains the latest 2,000 entries; account tokens, cookies and
+  WireGuard private keys are redacted before reaching Android or exports.
+- Android protects native HTTP/TCP/UDP sockets before their first packet;
+  SRTP uses a dual-stack TURN UDP socket. Initial SRTP bootstrap has a
+  75-second deadline covering Start itself, and cancellation closes in-flight
+  TURN control sockets rather than leaving STUN allocation waiting.
 - Device-local VK sign-in and token-based call creation for links carrying tokens.
 - Update checks on launch and from Settings, including published GitHub
   pre-releases with a ready Android APK. The app downloads the selected APK,

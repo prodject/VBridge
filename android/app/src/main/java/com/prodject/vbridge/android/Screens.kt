@@ -15,6 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -155,11 +157,13 @@ import java.util.Locale
         }
     }
 }
-@Composable internal fun LogsScreen(logs: List<LogEntry>, onClear: () -> Unit) {
+@Composable internal fun LogsScreen(logs: List<LogEntry>, onClear: () -> Unit, onExport: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val uriHandler = LocalUriHandler.current
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Журнал подключений", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("События текущего сеанса приложения", fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+            IconButton(onClick = onExport, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.IosShare, "Экспорт журнала") }
             IconButton(onClick = onClear) { Icon(Icons.Rounded.DeleteSweep, "Очистить журнал") }
         }
         if (logs.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -172,7 +176,10 @@ import java.util.Locale
             items(logs.reversed()) { entry -> Surface(shape = RoundedCornerShape(16.dp), color = colors.surface) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(entry.time)), fontSize = 10.sp, color = colors.primary, fontWeight = FontWeight.Medium)
-                    Text(entry.message, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 5.dp))
+                    SelectionContainer { Text(entry.message, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 5.dp)) }
+                    Regex("https://dion\\.vc/event/[A-Za-z0-9._~%=-]+").find(entry.message)?.value?.let { call ->
+                        TextButton(onClick = { runCatching { uriHandler.openUri(call) } }) { Text("Открыть звонок DION") }
+                    }
                 }
             } }
         }

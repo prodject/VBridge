@@ -4944,7 +4944,9 @@ func (p *Proxy) setupSRTPSession(ctx context.Context, turnAddr string, creds *TU
 		if err := beforeDialUDP(turnAddr); err != nil {
 			return nil, err
 		}
-		uc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+		// A dual-stack socket accepts the relay's advertised address family.
+		// Android protects it before the first STUN packet leaves.
+		uc, err := (&net.ListenConfig{Control: socketControl}).ListenPacket(ctx, "udp", ":0")
 		if err != nil {
 			return nil, fmt.Errorf("local udp listen: %w", err)
 		}
@@ -4958,6 +4960,11 @@ func (p *Proxy) setupSRTPSession(ctx context.Context, turnAddr string, creds *TU
 		ctlConn = turn.NewSTUNConn(tcp)
 	}
 
+	// Allocate/CreatePermission do not accept a context. Close the control
+	// socket on cancellation so bootstrap/Stop cannot remain stuck in STUN.
+	stopControl := context.AfterFunc(ctx, func() { _ = ctlConn.Close() })
+	defer stopControl()
+	log.Printf("proxy: [conn %d] SRTP connecting TURN=%s transport=%s peer=%s", connIdx, turnAddr, map[bool]string{true: "UDP", false: "TCP"}[creds.UseUDP(p.config.UseUDP)], p.peer)
 	tc, err := turn.NewClient(&turn.ClientConfig{
 		TURNServerAddr: turnAddr,
 		Conn:           ctlConn,

@@ -22,7 +22,9 @@ func SetDIONAuthorization(record string, store AuthorizationStore) error {
 	if store == nil || json.Unmarshal([]byte(record), &auth) != nil || !auth.Valid() {
 		return proxy.ErrDIONAuthorization
 	}
+	rememberDIONSecrets(auth.AccessToken, auth.RefreshToken)
 	return proxy.SetDIONAuthorization(auth, func(next proxy.DIONAuthorization) error {
+		rememberDIONSecrets(next.AccessToken, next.RefreshToken)
 		data, err := json.Marshal(next)
 		if err != nil {
 			return err

@@ -30,6 +30,23 @@ import (
 )
 
 var dialHook atomic.Pointer[func(network, address string) error]
+var socketHook atomic.Pointer[func(string, string, syscall.RawConn) error]
+
+// SetSocketControlHook lets Android protect the actual descriptor before any
+// traffic. Route pinning and descriptor protection are separate operations.
+func SetSocketControlHook(h func(string, string, syscall.RawConn) error) {
+	if h == nil {
+		socketHook.Store(nil)
+	} else {
+		socketHook.Store(&h)
+	}
+}
+func socketControl(network, address string, raw syscall.RawConn) error {
+	if h := socketHook.Load(); h != nil {
+		return (*h)(network, address, raw)
+	}
+	return nil
+}
 
 // SetDialHook installs h; nil removes it. h receives the network ("tcp4",
 // "udp4", …) and the RESOLVED "ip:port" before the socket sends anything, and
@@ -57,8 +74,11 @@ func beforeDial(network, address string) error {
 // dialControl is beforeDial in net.Dialer.Control's shape: the dialer hands it
 // the address it resolved, after the socket exists and before connect — so a
 // name that resolves to several addresses is asked about the one being tried.
-func dialControl(network, address string, _ syscall.RawConn) error {
-	return beforeDial(network, address)
+func dialControl(network, address string, raw syscall.RawConn) error {
+	if err := beforeDial(network, address); err != nil {
+		return err
+	}
+	return socketControl(network, address, raw)
 }
 
 // beforeDialUDP asks the hook about a UDP destination written to without a

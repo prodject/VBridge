@@ -2,6 +2,8 @@ package com.prodject.vbridge.android
 
 import android.Manifest
 import android.content.Intent
+import android.content.ClipData
+import androidx.core.content.FileProvider
 import android.net.VpnService
 import android.net.Uri
 import android.provider.Settings
@@ -217,7 +219,28 @@ class MainActivity : ComponentActivity() {
                         1 -> ClientsScreen(profiles, selected, state, onSelect = { id -> store.select(id); reload() }, onAdd = { importing = true },
                             onEdit = { p -> if (state.clientId == p.id && busy) notify("Сначала отключите этого клиента") else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { delete = it },
                             onExport = { p -> exported = p.config; export.launch("vbridge-client.json") })
-                        else -> LogsScreen(logs, onClear = ConnectorState::clearLogs)
+                        else -> LogsScreen(logs, onClear = ConnectorState::clearLogs, onExport = {
+                            val snapshot = logs.toList()
+                            scope.launch {
+                                try {
+                                    val file = withContext(Dispatchers.IO) {
+                                        val directory = File(cacheDir, "logs").apply { check(mkdirs() || isDirectory) }
+                                        File(directory, "vbridge-${BuildConfig.VERSION_NAME}-${System.currentTimeMillis()}-logs.txt").apply {
+                                            writeText(buildString {
+                                                appendLine("VBridge Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                                                appendLine("Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT}; ${Build.MANUFACTURER} ${Build.MODEL}")
+                                                appendLine("Timezone: ${java.util.TimeZone.getDefault().id}")
+                                                snapshot.forEach { appendLine("[${SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT).format(Date(it.time))}] ${it.message}") }
+                                            })
+                                        }
+                                    }
+                                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", file)
+                                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                                        .apply { clipData = ClipData.newRawUri("VBridge logs", uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                                    startActivity(Intent.createChooser(share, "Экспорт журнала VBridge"))
+                                } catch (e: Exception) { if (e is CancellationException) throw e; notify("Не удалось экспортировать журнал") }
+                            }
+                        })
                     }
                 }
             }

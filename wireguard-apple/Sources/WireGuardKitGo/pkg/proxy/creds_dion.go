@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -147,8 +148,11 @@ func (c *dionConnector) request(ctx context.Context, method, endpoint, token str
 		copyClient.Jar = nil
 		requestClient = &copyClient
 	}
+	started := time.Now()
+	log.Printf("DION API: %s %s%s", method, req.URL.Host, req.URL.EscapedPath())
 	resp, err := requestClient.Do(req)
 	if err != nil {
+		log.Printf("DION API: %s failed after %dms", method, time.Since(started).Milliseconds())
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -163,6 +167,7 @@ func (c *dionConnector) request(ctx context.Context, method, endpoint, token str
 		return errors.New("DION: network request failed")
 	}
 	defer resp.Body.Close()
+	log.Printf("DION API: %s HTTP %d (%dms)", method, resp.StatusCode, time.Since(started).Milliseconds())
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("DION: API request rejected (HTTP %d); check authorization and call permissions", resp.StatusCode)
 	}

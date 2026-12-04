@@ -97,6 +97,6 @@ internal object ConnectorState {
     val state = MutableStateFlow(VpnState())
     private val entries = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs = entries.asStateFlow()
-    @Synchronized fun log(message: String) { entries.value = (entries.value + LogEntry(System.currentTimeMillis(), message.take(500))).takeLast(150) }
+    @Synchronized fun log(message: String) { entries.value = (entries.value + LogEntry(System.currentTimeMillis(), message.take(4000))).takeLast(2000) }
     fun clearLogs() { entries.value = emptyList() }
 }

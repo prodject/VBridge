@@ -264,27 +264,31 @@ jobs:
           path: ${{ steps.package.outputs.ipa_path }}
           if-no-files-found: error
 
-      - name: Publish IPA release immediately
-        uses: softprops/action-gh-release@v2
+      - name: Publish IPA to shared pre-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: vbridge-${{ steps.package.outputs.app_version }}-${{ github.sha }}
-          name: VBridge ${{ steps.package.outputs.app_version }}
-          target_commitish: ${{ github.sha }}
-          draft: false
-          prerelease: true
-          fail_on_unmatched_files: true
-          generate_release_notes: false
-          body: |
-            Automated build for commit `${{ github.sha }}`.
-
-            App version: `${{ steps.package.outputs.app_version }}`
-            Build number: `${{ steps.package.outputs.app_build }}`
-            iOS target: iOS ${{ env.IPHONEOS_DEPLOYMENT_TARGET }}
-            IPA: `${{ steps.package.outputs.ipa_filename }}`
-            macOS artifacts are attached when the parallel macOS build finishes.
-          files: ${{ steps.package.outputs.ipa_path }}
+          GH_TOKEN: ${{ github.token }}
+          IPA_PATH: ${{ steps.package.outputs.ipa_path }}
+          IPA_FILENAME: ${{ steps.package.outputs.ipa_filename }}
+        run: |
+          set -euo pipefail
+          TAG="vbridge-${APP_VERSION}-${GITHUB_SHA}"
+          NOTES_FILE="$RUNNER_TEMP/vbridge-release-notes.md"
+          printf 'Automated build for commit `%s`.\n\nApp version: `%s`\nBuild number: `%s`\niOS target: iOS %s\nIPA: `%s`\n\nmacOS and Android packages are attached as their parallel builds finish.\n' \
+            "$GITHUB_SHA" "$APP_VERSION" "$APP_BUILD" "$IPHONEOS_DEPLOYMENT_TARGET" "$IPA_FILENAME" > "$NOTES_FILE"
+          for attempt in {1..5}; do
+            if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" --title "VBridge $APP_VERSION" \
+                --prerelease --notes "Automated VBridge build. Platform packages are attached as their parallel builds finish." || true
+            fi
+            if gh release upload "$TAG" "$IPA_PATH" --repo "$GITHUB_REPOSITORY" --clobber; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --notes-file "$NOTES_FILE"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Could not publish the IPA to $TAG" >&2
+          exit 1
 
       - name: Verify published IPA pre-release
         env:
@@ -299,7 +303,7 @@ jobs:
                 '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
 
   build-macos:
-    needs: [prepare-version, test-simple-backups, build-ios]
+    needs: [prepare-version, test-simple-backups, test-dion]
     runs-on: macos-26-intel
     timeout-minutes: 90
     env:
@@ -538,32 +542,33 @@ jobs:
           path: ${{ steps.package_macos.outputs.dmg_path }}
           if-no-files-found: error
 
-      - name: Attach macOS artifacts to IPA release
+      - name: Attach macOS artifacts to shared pre-release
         env:
           GH_TOKEN: ${{ github.token }}
+          DMG_PATH: ${{ steps.package_macos.outputs.dmg_path }}
+          DMG_FILENAME: ${{ steps.package_macos.outputs.dmg_filename }}
         run: |
           set -euo pipefail
           TAG="vbridge-${APP_VERSION}-${GITHUB_SHA}"
-          for attempt in {1..60}; do
-            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" \
-                "${{ steps.package_macos.outputs.dmg_path }}" \
-                --repo "$GITHUB_REPOSITORY" \
-                --clobber
+          for attempt in {1..5}; do
+            if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" --title "VBridge $APP_VERSION" \
+                --prerelease --notes "Automated VBridge build. Platform packages are attached as their parallel builds finish." || true
+            fi
+            if gh release upload "$TAG" "$DMG_PATH" --repo "$GITHUB_REPOSITORY" --clobber; then
               gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
-              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
-                --json isDraft,isPrerelease,assets \
-                | jq -e --arg asset "${{ steps.package_macos.outputs.dmg_filename }}" \
-                    '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
+                | jq -e --arg asset "$DMG_FILENAME" '.isDraft == false and .isPrerelease == true and any(.assets[]; .name == $asset and .state == "uploaded")'
               exit 0
             fi
             sleep 10
           done
-          echo "IPA release $TAG was not created within 10 minutes" >&2
+          echo "Could not publish macOS artifacts to $TAG" >&2
           exit 1
 
   build-android:
-    needs: [prepare-version, test-simple-backups, build-macos]
+    needs: [prepare-version, test-simple-backups, test-dion]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

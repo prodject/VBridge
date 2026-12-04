@@ -92,6 +92,11 @@ func (s *Session) run() {
 		sessions.Unlock()
 	}()
 	defer s.cancel()
+	restoreLogs := s.installCoreLogging()
+	defer restoreLogs()
+	proxy.SetSocketControlHook(s.control)
+	defer proxy.SetSocketControlHook(nil)
+	s.log(fmt.Sprintf("[APP] Starting mode=%s peer=%s workers=%d provider=%s", s.cfg.Mode, net.JoinHostPort(s.cfg.Host, fmt.Sprint(s.cfg.Port)), s.cfg.Workers, map[bool]string{true: "DION", false: "VK"}[s.cfg.UseDION]))
 	boot, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	defer cancel()
 	hashes := s.cfg.Hashes
@@ -280,18 +285,6 @@ func (s *Session) fail(err error) {
 	s.mu.Unlock()
 	s.log(message)
 	s.cancel()
-}
-func (s *Session) redact(message string) string {
-	secrets := append([]string{s.cfg.Password, s.cfg.Token, s.cfg.Cookie, s.cfg.WGQuickConfig}, s.cfg.Hashes...)
-	for _, secret := range secrets {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "[скрыто]")
-		}
-	}
-	if len(message) > 500 {
-		message = message[:500]
-	}
-	return message
 }
 func (s *Session) log(message string) { s.observer.OnLog(s.redact(message)) }
 

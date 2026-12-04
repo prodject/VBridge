@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -165,14 +166,28 @@ func (s *Session) runSRTP(hashes []string, workers int) {
 	defer p.Stop()
 	cancelStop := context.AfterFunc(s.ctx, func() { p.Stop() })
 	defer cancelStop()
+	s.log("[SRTP] Preparing call credentials, TURN allocation and DTLS-SRTP handshake")
+	boot, cancelBoot := context.WithTimeout(s.ctx, 75*time.Second)
+	defer cancelBoot()
+	stopBootstrap := context.AfterFunc(boot, func() { p.StopWithTimeout(3 * time.Second) })
+	defer stopBootstrap()
 	if err = p.Start(); err != nil {
-		s.fail(errors.New("Не удалось запустить SRTP: проверьте звонок и авторизацию"))
+		if boot.Err() == context.DeadlineExceeded {
+			s.fail(errors.New("SRTP: TURN/DTLS не подключился за 75 секунд. Подробности в журнале"))
+		} else {
+			s.fail(fmt.Errorf("SRTP bootstrap: %w", err))
+		}
 		return
 	}
 	if err = p.WaitBootstrap(90 * time.Second); err != nil {
 		s.fail(errors.New("SRTP не установил соединение с сервером"))
 		return
 	}
+	if !stopBootstrap() || boot.Err() != nil {
+		s.fail(errors.New("SRTP: истекло время запуска"))
+		return
+	}
+	cancelBoot()
 	data, _ := json.Marshal(map[string]any{"address": conf.address, "dns": conf.dns, "mtu": conf.mtu})
 	s.mu.Lock()
 	s.provision = string(data)
@@ -214,7 +229,7 @@ func (s *Session) attachSRTP(fd int) error {
 		t.Close()
 		return errors.New("SRTP не готов")
 	}
-	wg := device.NewDevice(t, turnbind.NewTURNBind(s.transport), device.NewLogger(device.LogLevelSilent, ""))
+	wg := device.NewDevice(t, turnbind.NewTURNBind(s.transport), &device.Logger{Verbosef: func(f string, a ...any) { s.log("[WG DEBUG] " + fmt.Sprintf(f, a...)) }, Errorf: func(f string, a ...any) { s.log("[WG ERROR] " + fmt.Sprintf(f, a...)) }})
 	if err = wg.IpcSet(conf.uapi); err == nil {
 		err = wg.Up()
 	}
