@@ -39,6 +39,7 @@ type DIONSession struct {
 	mu         sync.Mutex
 	room       *dionRoom
 	creds      *TURNCreds
+	nextRelay  uint64
 	pending    chan struct{}
 	rotation   chan struct{}
 	generation uint64
@@ -102,7 +103,6 @@ func (r *dionRoom) callURL() string {
 	}
 	return "https://dion.vc/event/" + url.PathEscape(room)
 }
-
 
 // CheckDeadline also runs on wake/path changes: wall UTC deadlines survive
 // process suspension and do not gain extra lifetime from a paused Go timer.
@@ -322,7 +322,22 @@ func cloneDIONCreds(c *TURNCreds) *TURNCreds {
 	}
 	copy := *c
 	copy.Addresses = append([]string(nil), c.Addresses...)
+	copy.dionEndpoints = nil
 	return &copy
+}
+
+// Called under s.mu. Round-robin credential sets, not packets: existing
+// allocations stay on their relay, while new pool slots use all ICE relays.
+func (s *DIONSession) nextCredsLocked() *TURNCreds {
+	c := s.creds
+	if len(c.dionEndpoints) != 0 {
+		c = &c.dionEndpoints[s.nextRelay%uint64(len(c.dionEndpoints))]
+		s.nextRelay++
+	}
+	selected := cloneDIONCreds(c)
+	selected.Invalidated = s.creds.Invalidated
+	selected.RefreshAfter = s.creds.RefreshAfter
+	return selected
 }
 
 func (s *DIONSession) Credentials(ctx context.Context) (*TURNCreds, error) {
@@ -354,7 +369,7 @@ func (s *DIONSession) Credentials(ctx context.Context) (*TURNCreds, error) {
 			continue
 		}
 		if s.creds != nil && s.room != nil && s.room.hasSignaling() && !s.creds.IsInvalidated() && time.Now().Before(s.creds.RefreshAfter) {
-			c := cloneDIONCreds(s.creds)
+			c := s.nextCredsLocked()
 			s.mu.Unlock()
 			return c, nil
 		}

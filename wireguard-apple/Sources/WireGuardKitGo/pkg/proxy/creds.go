@@ -187,6 +187,11 @@ type TURNCreds struct {
 	Password     string
 	Address      string   // host:port — primary address (= Addresses[0])
 	Addresses    []string // all VK-returned TURN endpoints, len >= 1
+
+	// DION ICE entries can have different credentials and transports. Keep
+	// them together only in the signaling cache; hand pools one complete
+	// endpoint at a time, so they cannot mix a relay with another relay's auth.
+	dionEndpoints []TURNCreds
 }
 
 // CredentialQuotaKey keeps anonymous/DION address grouping unchanged.

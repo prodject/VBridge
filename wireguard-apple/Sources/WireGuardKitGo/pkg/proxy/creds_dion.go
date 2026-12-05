@@ -363,6 +363,9 @@ func dionTURNCreds(raw json.RawMessage) (*TURNCreds, error) {
 	if json.Unmarshal(raw, &joined) != nil {
 		return nil, errors.New("DION: invalid ICE configuration")
 	}
+	var endpoints []TURNCreds
+	type endpointKey struct{ address, username, password string }
+	seen := make(map[endpointKey]int)
 	for _, server := range joined.Servers {
 		if server.Username == "" || server.Credential == "" {
 			continue
@@ -377,7 +380,6 @@ func dionTURNCreds(raw json.RawMessage) (*TURNCreds, error) {
 		if !time.Now().Before(refreshAfter) {
 			continue
 		}
-		cred := &TURNCreds{Username: server.Username, Password: server.Credential, RefreshAfter: refreshAfter}
 		for _, endpoint := range server.URLs {
 			if !strings.HasPrefix(endpoint, "turn:") {
 				continue
@@ -394,9 +396,6 @@ func dionTURNCreds(raw json.RawMessage) (*TURNCreds, error) {
 				}
 				transport = values[0]
 			}
-			if cred.Transport != "" && cred.Transport != transport {
-				continue
-			}
 			if strings.ContainsAny(address, "/@\r\n\t ") {
 				continue
 			}
@@ -409,23 +408,34 @@ func dionTURNCreds(raw json.RawMessage) (*TURNCreds, error) {
 			host, port, err := net.SplitHostPort(address)
 			n, portErr := strconv.Atoi(port)
 			if err == nil && host != "" && portErr == nil && n > 0 && n <= 65535 {
-				cred.Transport = transport
-				duplicate := false
-				for _, existing := range cred.Addresses {
-					if existing == address {
-						duplicate = true
-						break
+				key := endpointKey{address, server.Username, server.Credential}
+				if i, exists := seen[key]; exists {
+					// Both transports on this exact endpoint: let the profile
+					// choose. A UDP-only relay must never be dialed over TCP.
+					if endpoints[i].Transport != transport {
+						endpoints[i].Transport = ""
 					}
+					continue
 				}
-				if !duplicate {
-					cred.Addresses = append(cred.Addresses, address)
-				}
+				seen[key] = len(endpoints)
+				endpoints = append(endpoints, TURNCreds{
+					Username: server.Username, Password: server.Credential,
+					Address: address, Addresses: []string{address},
+					Transport: transport, RefreshAfter: refreshAfter,
+				})
 			}
 		}
-		if len(cred.Addresses) > 0 {
-			cred.Address = cred.Addresses[0]
-			return cred, nil
+	}
+	if len(endpoints) > 0 {
+		cred := endpoints[0]
+		for _, endpoint := range endpoints[1:] {
+			if endpoint.RefreshAfter.Before(cred.RefreshAfter) {
+				cred.RefreshAfter = endpoint.RefreshAfter
+			}
 		}
+		cred.dionEndpoints = endpoints
+		log.Printf("DION: received %d TURN endpoint(s); new credential slots rotate across relays", len(endpoints))
+		return &cred, nil
 	}
 	return nil, errors.New("DION: this room did not provide a supported TURN endpoint (this client requires turn:; STUN-only and turns: endpoints are unsupported)")
 }

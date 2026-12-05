@@ -36,12 +36,42 @@ if [ "$ACTION" = uninstall ]; then uninstall; exit 0; fi
 if [ "$ACTION" = status ]; then status; exit 0; fi
 [ "$ACTION" = install ] || { echo "error: unsupported action $ACTION"; exit 1; }
 
+# Preserve an operator's rollback choice across app-driven server updates.
+# Set /etc/vbridge-srtp/stability-profile to "legacy" before updating to
+# restore the old server flags, or "balanced" to re-enable the SRTP profile.
+# This changes launch parameters only; no server binary patch is required.
+PROFILE_FILE=/etc/vbridge-srtp/stability-profile
+if [ -z "${SRTP_STABILITY_PROFILE:-}" ] && [ -f "$PROFILE_FILE" ]; then
+    SRTP_STABILITY_PROFILE=$(cat "$PROFILE_FILE")
+fi
+SRTP_STABILITY_PROFILE="${SRTP_STABILITY_PROFILE:-balanced}"
+case "$SRTP_STABILITY_PROFILE" in
+    balanced|legacy) ;;
+    *) echo "error: SRTP_STABILITY_PROFILE must be balanced or legacy"; exit 1 ;;
+esac
+
 command -v apt-get >/dev/null 2>&1 || { echo "error: Debian/Ubuntu is required"; exit 1; }
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools iptables python3
 
 install -d -m 700 /etc/vbridge-srtp /etc/wireguard
+# Probe the uploaded binary before replacing a running installation. Older
+# custom binaries must not receive flags they cannot parse at startup.
+SRTP_STABILITY_ARGS=""
+if [ "$SRTP_STABILITY_PROFILE" = balanced ]; then
+    SERVER_HELP=$(timeout 5 /tmp/srtp-server -h 2>&1 || true)
+    if printf '%s\n' "$SERVER_HELP" | grep -Eq '^[[:space:]]*-uplink-reseq([[:space:]]|$)' &&
+       printf '%s\n' "$SERVER_HELP" | grep -Eq '^[[:space:]]*-downlink-small-conns([[:space:]]|$)' &&
+       printf '%s\n' "$SERVER_HELP" | grep -Eq '^[[:space:]]*-keepalive-every([[:space:]]|$)'; then
+        SRTP_STABILITY_ARGS=" -uplink-reseq 150ms -downlink-small-conns 4 -keepalive-every 0"
+    else
+        echo "WARNING: server lacks stability flags; using legacy arguments for compatibility"
+    fi
+fi
 install -m 755 /tmp/srtp-server /usr/local/bin/vbridge-srtp-server
+printf '%s\n' "$SRTP_STABILITY_PROFILE" > "$PROFILE_FILE"
+chmod 600 "$PROFILE_FILE"
+echo "SRTP stability profile: $SRTP_STABILITY_PROFILE; extra arguments:${SRTP_STABILITY_ARGS:- none}"
 
 if [ ! -s /etc/vbridge-srtp/server.key ]; then
     umask 077
@@ -214,7 +244,7 @@ Wants=network-online.target
 Requires=wg-quick@srtp0.service
 
 [Service]
-ExecStart=/usr/local/bin/vbridge-srtp-server -listen 0.0.0.0:$SRTP_DTLS_PORT -connect 127.0.0.1:$SRTP_WG_PORT -srtp -logfile /var/log/srtp.server.log
+ExecStart=/usr/local/bin/vbridge-srtp-server -listen 0.0.0.0:$SRTP_DTLS_PORT -connect 127.0.0.1:$SRTP_WG_PORT -srtp -logfile /var/log/srtp.server.log$SRTP_STABILITY_ARGS
 Restart=always
 RestartSec=2
 LimitNOFILE=1048576
@@ -223,10 +253,25 @@ LimitNOFILE=1048576
 WantedBy=multi-user.target
 EOF
 
+# The SRTP listener uses the kernel's default UDP receive buffer. Raise it
+# before restarting; preserve any larger values already chosen by the admin.
 sysctl -w net.ipv4.ip_forward=1
-cat > /etc/sysctl.d/99-vbridge-srtp.conf <<EOF
-net.ipv4.ip_forward=1
-EOF
+sysctl_floor() {
+    local key="$1" minimum="$2" current
+    current=$(sysctl -n "$key" 2>/dev/null || true)
+    if [[ ! "$current" =~ ^[0-9]+$ ]] || [ "$current" -lt "$minimum" ]; then
+        current="$minimum"
+    fi
+    printf '%s=%s\n' "$key" "$current"
+}
+{
+    echo 'net.ipv4.ip_forward=1'
+    sysctl_floor net.core.rmem_max 16777216
+    sysctl_floor net.core.wmem_max 16777216
+    sysctl_floor net.core.rmem_default 2097152
+    sysctl_floor net.core.netdev_max_backlog 16384
+} > /etc/sysctl.d/99-vbridge-srtp.conf
+sysctl -p /etc/sysctl.d/99-vbridge-srtp.conf || echo "WARNING: some SRTP kernel buffer settings could not be applied"
 systemctl daemon-reload
 systemctl enable wg-quick@srtp0.service vbridge-srtp.service
 systemctl restart wg-quick@srtp0.service vbridge-srtp.service

@@ -641,7 +641,9 @@ func (p *Proxy) Start() error {
 	// iOS Network Extensions are killed if they exceed 45000 wakeups/300s.
 	// With 10 connections and ~50 goroutines, unrestricted GOMAXPROCS
 	// causes ~1500 wakes/sec. Limiting to 2 threads keeps us well under.
-	runtime.GOMAXPROCS(2)
+	if runtime.GOOS == "ios" {
+		runtime.GOMAXPROCS(2)
+	}
 	if p.wrapADispatcher != nil {
 		p.wg.Add(1)
 		go func() {
@@ -3359,6 +3361,7 @@ func (p *Proxy) runTURN(ctx context.Context, turnAddr string, creds *TURNCreds, 
 			return fmt.Errorf("dial TURN UDP: %w", err)
 		}
 		defer udpConn.Close()
+		tuneTURNReadBuffer(udpConn, connIdx)
 		turnConn = &connectedUDPConn{udpConn}
 	} else {
 		tcpCtx, tcpCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -4950,6 +4953,7 @@ func (p *Proxy) setupSRTPSession(ctx context.Context, turnAddr string, creds *TU
 		if err != nil {
 			return nil, fmt.Errorf("local udp listen: %w", err)
 		}
+		tuneTURNReadBuffer(uc, connIdx)
 		ctlConn = uc
 	} else {
 		dialer := net.Dialer{Timeout: 5 * time.Second, Control: dialControl}
