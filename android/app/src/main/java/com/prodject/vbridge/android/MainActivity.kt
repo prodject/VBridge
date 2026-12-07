@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,12 +69,12 @@ class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<String?>(null)
     private val nearby by lazy { NearbyShare(this) }
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(portraitDisplayContext(newBase))
+        super.attachBaseContext(portraitDisplayContext(AppLanguage.wrap(newBase)))
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        incoming.value = intent?.dataString
+        if (savedInstanceState == null) incoming.value = intent?.dataString
         setContent { ConnectorApp() }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); incoming.value = intent.dataString }
@@ -88,7 +89,7 @@ class MainActivity : ComponentActivity() {
         var selected by remember { mutableStateOf("") }
         var theme by remember { mutableStateOf(store.theme()) }
         var loadError by remember { mutableStateOf<String?>(null) }
-        fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId() }.onFailure { loadError = "Не удалось открыть хранилище клиентов" } }
+        fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId() }.onFailure { loadError = appText(R.string.vault_open_failed) } }
         DisposableEffect(Unit) {
             nearby.importProfile = { config -> store.save(config); reload() }
             onDispose { nearby.importProfile = null }
@@ -131,23 +132,23 @@ class MainActivity : ComponentActivity() {
                 try {
                     val update = withContext(Dispatchers.IO) { AppUpdates.findUpdate() }
                     availableUpdate = update
-                    if (manual && update == null) notify("Установлена последняя доступная версия")
+                    if (manual && update == null) notify(appText(R.string.update_latest))
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    if (manual) notify(e.message?.take(180) ?: "Не удалось проверить обновления")
-                    ConnectorState.log("Не удалось проверить обновления на GitHub")
+                    if (manual) notify(e.message?.take(180) ?: appText(R.string.update_check_failed))
+                    ConnectorState.log(appText(R.string.update_github_check_failed))
                 } finally { checkingUpdate = false }
             }
         }
         fun launchInstaller(path: String) {
             runCatching { startActivity(AppUpdates.installIntent(this@MainActivity, File(path))) }
-                .onFailure { notify(it.message?.take(180) ?: "Не удалось открыть установщик APK") }
+                .onFailure { notify(it.message?.take(180) ?: appText(R.string.update_installer_failed)) }
         }
         val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             val path = pendingInstallPath
             pendingInstallPath = null
             if (packageManager.canRequestPackageInstalls() && path != null) launchInstaller(path)
-            else notify("Разрешите VBridge устанавливать обновления и повторите попытку")
+            else notify(appText(R.string.update_permission))
         }
         LaunchedEffect(Unit) { checkUpdates(manual = false) }
         fun importText(value: String) {
@@ -155,7 +156,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     val parsed = withContext(Dispatchers.Default) { Mobile.importProfile(value) }
                     editor = JSONObject(parsed); editId = null; importing = false; raw = ""
-                } catch (_: Exception) { notify("Не удалось прочитать клиент. Поддерживаются ссылки SRTP (vkturnproxy://, vbridge://), CSQTT и JSON-файлы") }
+                } catch (_: Exception) { notify(appText(R.string.import_failed)) }
             }
         }
         fun launchConnection(id: String) {
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
         }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val id = pendingConnect; pendingConnect = null
-            if (result.resultCode == RESULT_OK && id != null) launchConnection(id) else notify("Для подключения нужно разрешить VPN")
+            if (result.resultCode == RESULT_OK && id != null) launchConnection(id) else notify(appText(R.string.vpn_permission))
         }
         val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
         LaunchedEffect(state.phase) { if (state.phase == ConnectionPhase.CONNECTED && Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
@@ -182,15 +183,15 @@ class MainActivity : ComponentActivity() {
                         require(size <= 65536); buffer.copyOf(size).toString(Charsets.UTF_8)
                     } ?: error("File unavailable") }
                     importText(contents)
-                } catch (_: Exception) { notify("Не удалось прочитать файл. Максимальный размер — 64 КБ") }
+                } catch (_: Exception) { notify(appText(R.string.import_file_failed)) }
             }
         }
         val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             val config = exported; exported = null
             if (uri != null && config != null) scope.launch {
                 runCatching { withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri)?.use { it.write(config.toByteArray()) } ?: error("Export failed") } }
-                    .onSuccess { notify("Клиент сохранён. Файл содержит пароль — храните его приватно") }
-                    .onFailure { notify("Не удалось сохранить файл") }
+                    .onSuccess { notify(appText(R.string.export_secret_notice)) }
+                    .onFailure { notify(appText(R.string.file_save_failed)) }
             }
         }
         val qr = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let { importText(it) } }
@@ -216,7 +217,7 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
                     NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp,
                         modifier = Modifier.heightIn(min = if (display.largePortrait) 88.dp else 80.dp)) {
-                        listOf("Подключение" to Icons.Rounded.PowerSettingsNew, "Клиенты" to Icons.Rounded.Dns, "Журнал" to Icons.AutoMirrored.Rounded.Notes)
+                        listOf(appText(R.string.connection_tab) to Icons.Rounded.PowerSettingsNew, appText(R.string.clients_tab) to Icons.Rounded.Dns, appText(R.string.logs_tab) to Icons.AutoMirrored.Rounded.Notes)
                             .forEachIndexed { index, item -> NavigationBarItem(selected = tab == index, onClick = { tab = index },
                                 icon = { Icon(item.second, item.first, Modifier.size(if (display.largePortrait) 28.dp else 24.dp)) },
                                 label = { Text(item.first, fontSize = if (display.largePortrait) 13.sp else 11.sp, maxLines = 1) }) }
@@ -230,13 +231,13 @@ class MainActivity : ComponentActivity() {
                                 Text("C O N N E C T O R", fontSize = 9.sp, color = colors.onSurfaceVariant)
                             }
                             IconButton(onClick = { showNearby = true }, modifier = Modifier.size(if (display.largePortrait) 64.dp else 48.dp)) { Icon(Icons.Rounded.Wifi, "VBridge Share") }
-                            IconButton(onClick = { settings = true }, modifier = Modifier.size(if (display.largePortrait) 64.dp else 48.dp)) { Icon(Icons.Rounded.Tune, "Настройки") }
+                            IconButton(onClick = { settings = true }, modifier = Modifier.size(if (display.largePortrait) 64.dp else 48.dp)) { Icon(Icons.Rounded.Tune, appText(R.string.settings_title)) }
                         }
                         when (tab) {
                             0 -> HomeScreen(state, current, onConnect = { if (busy) stop() else current?.let { connect(it.id) } ?: run { importing = true } },
                                 onClients = { if (profiles.isEmpty()) importing = true else tab = 1 }, onAdd = { importing = true })
                             1 -> ClientsScreen(profiles, selected, state, onSelect = { id -> store.select(id); reload() }, onAdd = { importing = true },
-                                onEdit = { p -> if (state.clientId == p.id && busy) notify("Сначала отключите этого клиента") else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { delete = it },
+                                onEdit = { p -> if (state.clientId == p.id && busy) notify(appText(R.string.client_disconnect_first)) else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { delete = it },
                                 onExport = { p -> exported = p.config; export.launch("vbridge-client.json") })
                             else -> LogsScreen(logs, onClear = ConnectorState::clearLogs, onExport = {
                                 val snapshot = logs.toList()
@@ -256,8 +257,8 @@ class MainActivity : ComponentActivity() {
                                         val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", file)
                                         val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
                                             .apply { clipData = ClipData.newRawUri("VBridge logs", uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                                        startActivity(Intent.createChooser(share, "Экспорт журнала VBridge"))
-                                    } catch (e: Exception) { if (e is CancellationException) throw e; notify("Не удалось экспортировать журнал") }
+                                        startActivity(Intent.createChooser(share, appText(R.string.logs_export_title)))
+                                    } catch (e: Exception) { if (e is CancellationException) throw e; notify(appText(R.string.logs_export_failed)) }
                                 }
                             })
                         }
@@ -267,53 +268,72 @@ class MainActivity : ComponentActivity() {
             if (importing) ModalBottomSheet(onDismissRequest = { importing = false; raw = "" }, containerColor = colors.surface) {
                 val clipboard = getSystemService(android.content.ClipboardManager::class.java)
                 Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("Добавить клиента", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text("Отсканируйте QR-код или вставьте ссылку, которую вам прислал владелец сервера.", color = colors.onSurfaceVariant)
+                    Text(appText(R.string.client_add), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text(appText(R.string.client_import_hint), color = colors.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ImportOption("QR-код", Icons.Rounded.QrCodeScanner, Modifier.weight(1f)) { qr.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("QR-код клиента SRTP / CSQTT")) }
-                        ImportOption("Из файла", Icons.Rounded.UploadFile, Modifier.weight(1f)) { file.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
+                        ImportOption(appText(R.string.qr_code), Icons.Rounded.QrCodeScanner, Modifier.weight(1f)) { qr.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt(appText(R.string.qr_scan_prompt))) }
+                        ImportOption(appText(R.string.import_file), Icons.Rounded.UploadFile, Modifier.weight(1f)) { file.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
                     }
-                    OutlinedTextField(value = raw, onValueChange = { if (it.length <= 65536) raw = it }, label = { Text("Ссылка SRTP / CSQTT или JSON") }, modifier = Modifier.fillMaxWidth(),
+                    OutlinedTextField(value = raw, onValueChange = { if (it.length <= 65536) raw = it }, label = { Text(appText(R.string.import_link_label)) }, modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp), minLines = 2, maxLines = 4)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { raw = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.take(65536).orEmpty() }) { Icon(Icons.Rounded.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Вставить") }
-                        Button(onClick = { importText(raw) }, enabled = raw.isNotBlank()) { Text("Продолжить"); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp)) }
+                        TextButton(onClick = { raw = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.take(65536).orEmpty() }) { Icon(Icons.Rounded.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(appText(R.string.paste)) }
+                        Button(onClick = { importText(raw) }, enabled = raw.isNotBlank()) { Text(appText(R.string.continue_action)); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp)) }
                     }
                     HorizontalDivider()
-                    TextButton(onClick = { editId = null; editor = JSONObject().put("name", "Мой клиент").put("port", 46000).put("workers", 20); importing = false }) { Text("Добавить вручную") }
+                    TextButton(onClick = { editId = null; editor = JSONObject().put("name", appText(R.string.client_default_name)).put("port", 46000).put("workers", 20); importing = false }) { Text(appText(R.string.client_add_manual)) }
                 }
             }
             editor?.let { config -> ClientEditor(config, onDismiss = { editor = null }, onSave = { updated ->
                 scope.launch {
-                    try { val parsed = withContext(Dispatchers.Default) { Mobile.importProfile(updated.toString()) }; store.save(parsed, editId ?: java.util.UUID.randomUUID().toString()); reload(); editor = null; tab = 1; notify("Клиент сохранён") }
-                    catch (e: Exception) { notify(e.message?.take(180) ?: "Проверьте данные клиента") }
+                    try { val parsed = withContext(Dispatchers.Default) { Mobile.importProfile(updated.toString()) }; store.save(parsed, editId ?: java.util.UUID.randomUUID().toString()); reload(); editor = null; tab = 1; notify(appText(R.string.client_saved)) }
+                    catch (e: Exception) { notify(e.message?.let(::coreMessage)?.take(180) ?: appText(R.string.client_check_data)) }
                 }
             }) }
-            delete?.let { p -> AlertDialog(onDismissRequest = { delete = null }, title = { Text("Удалить клиента?") }, text = { Text("${p.name} будет удалён с этого устройства.") },
-                confirmButton = { TextButton(onClick = { if (state.clientId == p.id && busy) stop(); store.delete(p.id); reload(); delete = null }) { Text("Удалить") } },
-                dismissButton = { TextButton(onClick = { delete = null }) { Text("Отмена") } }) }
+            delete?.let { p -> AlertDialog(onDismissRequest = { delete = null }, title = { Text(appText(R.string.client_delete_title)) }, text = { Text(appText(R.string.client_delete_message, p.name)) },
+                confirmButton = { TextButton(onClick = { if (state.clientId == p.id && busy) stop(); store.delete(p.id); reload(); delete = null }) { Text(appText(R.string.delete_action)) } },
+                dismissButton = { TextButton(onClick = { delete = null }) { Text(appText(R.string.cancel_action)) } }) }
             if (settings) ModalBottomSheet(onDismissRequest = { settings = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.surface) {
                 Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Text("Настройки", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text("Оформление", fontWeight = FontWeight.Medium)
+                    Text(appText(R.string.settings_title), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text(appText(R.string.language_title), fontWeight = FontWeight.Medium)
+                    Column {
+                        listOf("system" to appText(R.string.language_system), "ru" to "Русский", "en" to "English").forEach { (value, label) ->
+                            Row(Modifier.fillMaxWidth().selectable(
+                                selected = AppLanguage.selection(this@MainActivity) == value,
+                                role = androidx.compose.ui.semantics.Role.RadioButton,
+                                onClick = {
+                                    if (AppLanguage.selection(this@MainActivity) != value) {
+                                        AppLanguage.set(this@MainActivity, value)
+                                        recreate()
+                                    }
+                                }
+                            ).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = AppLanguage.selection(this@MainActivity) == value, onClick = null)
+                                Text(label, modifier = Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Text(appText(R.string.appearance), fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("system" to "Авто", "light" to "Светлое", "dark" to "Тёмное").forEach { (value, label) ->
+                        listOf("system" to appText(R.string.theme_auto), "light" to appText(R.string.theme_light), "dark" to appText(R.string.theme_dark)).forEach { (value, label) ->
                             FilterChip(selected = theme == value, onClick = { theme = value; store.setTheme(value) }, label = { Text(label) })
                         }
                     }
                     HorizontalDivider()
                     OutlinedButton(onClick = { checkUpdates(manual = true) }, enabled = !checkingUpdate && !downloadingUpdate,
                         modifier = Modifier.fillMaxWidth()) {
-                        Text(if (checkingUpdate) "Проверяем обновления…" else "Проверить обновления")
+                        Text(if (checkingUpdate) appText(R.string.update_checking) else appText(R.string.update_check))
                     }
                     HorizontalDivider()
-                    Text("Аккаунт VK", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (hasAccount) "Аккаунт сохранён на этом устройстве." else "Вход нужен, если владелец звонка запретил анонимные подключения.", color = colors.onSurfaceVariant)
-                    if (hasAccount) OutlinedButton(onClick = { store.setCookie(""); CookieManager.getInstance().removeAllCookies(null); hasAccount = false }) { Text("Выйти из VK") }
-                    else Button(onClick = { settings = false; login = true }) { Text("Войти в VK") }
+                    Text(appText(R.string.vk_account), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (hasAccount) appText(R.string.vk_account_saved_hint) else appText(R.string.vk_account_required), color = colors.onSurfaceVariant)
+                    if (hasAccount) OutlinedButton(onClick = { store.setCookie(""); CookieManager.getInstance().removeAllCookies(null); hasAccount = false }) { Text(appText(R.string.vk_sign_out)) }
+                    else Button(onClick = { settings = false; login = true }) { Text(appText(R.string.vk_sign_in)) }
                     HorizontalDivider()
                     Text("DION Authorization", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (hasDion) "Аккаунт DION сохранён на этом устройстве." else "Войдите для создания звонков. VPN присоединяется отдельным гостем.", color = colors.onSurfaceVariant)
+                    Text(if (hasDion) appText(R.string.dion_account_saved_hint) else appText(R.string.dion_account_required), color = colors.onSurfaceVariant)
                     if (hasDion) OutlinedButton(onClick = {
                         if (busy && profiles.firstOrNull { it.id == state.clientId }?.usesDION == true) stop()
                         store.setDion(""); clearDionCookies(); hasDion = false; dionClearing = true
@@ -321,23 +341,23 @@ class MainActivity : ComponentActivity() {
                             try { withContext(Dispatchers.IO) { Mobile.clearDIONAuthorization() } }
                             finally { dionClearing = false }
                         }
-                    }) { Text("Выйти из DION") }
-                    else Button(onClick = { settings = false; dionLogin = true }, enabled = !busy && !dionClearing) { Text("Войти в DION") }
-                    if (busy && !hasDion) Text("Отключите VPN перед авторизацией DION", fontSize = 12.sp)
+                    }) { Text(appText(R.string.dion_sign_out)) }
+                    else Button(onClick = { settings = false; dionLogin = true }, enabled = !busy && !dionClearing) { Text(appText(R.string.dion_sign_in)) }
+                    if (busy && !hasDion) Text(appText(R.string.dion_disconnect_first), fontSize = 12.sp)
                     HorizontalDivider()
                     OutlinedButton(onClick = { settings = false; about = true }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Info, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("О приложении")
+                        Text(appText(R.string.about_title))
                     }
                 }
             }
             availableUpdate?.takeIf { !dionLogin && !login }?.let { update ->
                 AlertDialog(onDismissRequest = { updateDownloadJob?.cancel(); availableUpdate = null },
-                    title = { Text("Доступна VBridge ${update.version}") },
+                    title = { Text(appText(R.string.update_available, update.version)) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(if (downloadingUpdate) "Скачивание обновления: $updateProgress%" else "Скачать новый APK с GitHub и обновить приложение?")
+                            Text(if (downloadingUpdate) appText(R.string.update_progress, updateProgress) else appText(R.string.update_prompt))
                             if (downloadingUpdate) LinearProgressIndicator(progress = { updateProgress / 100f }, modifier = Modifier.fillMaxWidth())
                         }
                     },
@@ -360,18 +380,18 @@ class MainActivity : ComponentActivity() {
                                 } catch (e: Exception) {
                                     if (e is CancellationException) throw e
                                     pendingInstallPath = null
-                                    notify(e.message?.take(200) ?: "Не удалось скачать обновление")
+                                    notify(e.message?.take(200) ?: appText(R.string.update_download_failed))
                                 } finally { downloadingUpdate = false }
                             }
-                        }) { Text(if (downloadingUpdate) "Скачиваем…" else "Скачать и обновить") }
+                        }) { Text(if (downloadingUpdate) appText(R.string.update_downloading) else appText(R.string.update_download_install)) }
                     },
-                    dismissButton = { TextButton(onClick = { updateDownloadJob?.cancel(); availableUpdate = null }) { Text(if (downloadingUpdate) "Отмена" else "Позже") } })
+                    dismissButton = { TextButton(onClick = { updateDownloadJob?.cancel(); availableUpdate = null }) { Text(if (downloadingUpdate) appText(R.string.cancel_action) else appText(R.string.later)) } })
             }
             if (about) AboutScreen(onDismiss = { about = false })
             if (dionLogin) DionLogin(onDismiss = { dionLogin = false }, onComplete = { record ->
-                store.setDion(record); hasDion = true; dionLogin = false; notify("Аккаунт DION сохранён")
+                store.setDion(record); hasDion = true; dionLogin = false; notify(appText(R.string.dion_account_saved))
             })
-            if (login) VkLogin(onDismiss = { login = false }, onComplete = { cookie -> store.setCookie(cookie); hasAccount = true; login = false; notify("Аккаунт VK сохранён") })
+            if (login) VkLogin(onDismiss = { login = false }, onComplete = { cookie -> store.setCookie(cookie); hasAccount = true; login = false; notify(appText(R.string.vk_account_saved)) })
             if (showNearby) NearbyShareView(nearby, current?.takeIf { it.mode == "SRTP" }) { nearby.clear(); showNearby = false }
             NearbyShareAlerts(nearby)
         }

@@ -35,12 +35,12 @@ internal class NearbyShare(context: Context) {
     private val imported = mutableSetOf<String>()
     val devices = MutableStateFlow<List<ShareDevice>>(emptyList())
     val status = MutableStateFlow(ShareStatus())
-    val message = MutableStateFlow("Откройте VBridge на другом устройстве в той же Wi-Fi-сети.")
+    val message = MutableStateFlow(appText(R.string.share_open_other))
     var importProfile: ((String) -> Unit)? = null
 
     private fun control(command: String, values: JSONObject = JSONObject()): JSONObject {
         val result = JSONObject(Mobile.shareControl(values.put("command", command).toString()))
-        check(!result.has("error")) { "Не удалось выполнить VBridge Share" }
+        check(!result.has("error")) { appText(R.string.share_failed) }
         return result
     }
 
@@ -58,7 +58,7 @@ internal class NearbyShare(context: Context) {
                     else runCatching { manager.unregisterService(owner) }
                 } }
                 override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) { scope.launch {
-                    if (generation == token) message.value = "Устройство не удалось объявить в локальной сети."
+                    if (generation == token) message.value = appText(R.string.share_advertise_failed)
                 } }
                 override fun onServiceUnregistered(info: NsdServiceInfo) { }
                 override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) { }
@@ -73,7 +73,7 @@ internal class NearbyShare(context: Context) {
                 override fun onDiscoveryStarted(type: String) { }
                 override fun onDiscoveryStopped(type: String) { }
                 override fun onStartDiscoveryFailed(type: String, error: Int) { scope.launch {
-                    if (generation == token) message.value = "Поиск недоступен. Проверьте Wi-Fi и разрешения локальной сети."
+                    if (generation == token) message.value = appText(R.string.share_discovery_failed)
                 } }
                 override fun onStopDiscoveryFailed(type: String, error: Int) { }
                 override fun onServiceFound(info: NsdServiceInfo) { scope.launch {
@@ -94,7 +94,7 @@ internal class NearbyShare(context: Context) {
                     delay(400)
                 }
             }
-        }.onFailure { stop(); message.value = "VBridge Share недоступен. Проверьте локальную сеть." }
+        }.onFailure { stop(); message.value = appText(R.string.share_unavailable) }
     }
 
     fun stop() {
@@ -115,8 +115,8 @@ internal class NearbyShare(context: Context) {
         val next = ShareStatus(raw.optString("id"), raw.optString("state"), raw.optString("peer"),
             raw.optString("code"), raw.optString("profile_name"), raw.optString("direction"))
         status.value = next
-        if (next.state == "done") message.value = if (next.direction == "receive") "SRTP-профиль сохранён." else "SRTP-профиль передан."
-        if (next.state == "error") message.value = "Передача не завершена. Проверьте Wi-Fi и повторите попытку."
+        if (next.state == "done") message.value = if (next.direction == "receive") appText(R.string.share_saved) else appText(R.string.share_sent)
+        if (next.state == "error") message.value = appText(R.string.share_incomplete)
         if (next.state == "received" && imported.add(next.id)) {
             val payload = raw.getString("payload")
             val saved = runCatching {
@@ -145,10 +145,10 @@ internal class NearbyShare(context: Context) {
             .put("useUDP", original.optBoolean("useUDP", false)).put("useDION", profile.usesDION)
             .put("hashes", if (profile.usesDION) JSONArray() else original.optJSONArray("hashes") ?: JSONArray()).toString()
         resolving = true
-        message.value = "Подключаемся к ${device.name}…"
+        message.value = appText(R.string.share_connecting, device.name)
         manager.resolveService(device.service, object : NsdManager.ResolveListener {
             override fun onResolveFailed(info: NsdServiceInfo, error: Int) { scope.launch {
-                if (token == generation && operation == resolveID) { resolving = false; message.value = "Устройство недоступно. Повторите поиск." }
+                if (token == generation && operation == resolveID) { resolving = false; message.value = appText(R.string.share_device_unavailable) }
             } }
             override fun onServiceResolved(info: NsdServiceInfo) { scope.launch {
                 if (token != generation || operation != resolveID) return@launch
@@ -157,7 +157,7 @@ internal class NearbyShare(context: Context) {
                     val host = checkNotNull(info.host).hostAddress ?: error("Missing address")
                     val address = if (host.contains(':')) "[$host]:${info.port}" else "$host:${info.port}"
                     control("send", JSONObject().put("address", address).put("profile", payload))
-                }.onFailure { message.value = "Не удалось подключиться к устройству. Проверьте локальную сеть." }
+                }.onFailure { message.value = appText(R.string.share_connect_failed) }
             } }
         })
     }
@@ -165,7 +165,7 @@ internal class NearbyShare(context: Context) {
     fun confirm(accepted: Boolean) {
         val value = status.value
         runCatching { control("confirm", JSONObject().put("id", value.id).put("code", value.code).put("accepted", accepted)) }
-        message.value = if (accepted) "Ожидаем подтверждения на другом устройстве…" else "Передача отменена."
+        message.value = if (accepted) appText(R.string.share_waiting) else appText(R.string.share_cancelled)
     }
     fun clear() {
         resolveID++; resolving = false

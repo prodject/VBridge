@@ -39,7 +39,7 @@ class ConnectorVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        notifications.createNotificationChannel(NotificationChannel(CHANNEL, "VPN-подключение", NotificationManager.IMPORTANCE_LOW))
+        notifications.createNotificationChannel(NotificationChannel(CHANNEL, appText(R.string.vpn_channel), NotificationManager.IMPORTANCE_LOW))
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val request = generation.incrementAndGet()
@@ -49,8 +49,8 @@ class ConnectorVpnService : VpnService() {
             return START_NOT_STICKY
         }
         val id = intent.getStringExtra(CLIENT_ID)
-        if (intent.action == RECONNECT) ConnectorState.log("Переподключение VPN")
-        foreground("Подготовка подключения", id)
+        if (intent.action == RECONNECT) ConnectorState.log(appText(R.string.vpn_reconnecting))
+        foreground(appText(R.string.vpn_preparing), id)
         connection = scope.launch { commands.withLock { connect(id, request, startId) } }
         return START_NOT_STICKY
     }
@@ -64,17 +64,17 @@ class ConnectorVpnService : VpnService() {
         try {
             currentCoroutineContext().ensureActive()
             val store = ClientStore(this)
-            val profile = store.profiles().firstOrNull { it.id == id } ?: error("Выберите клиента для подключения")
+            val profile = store.profiles().firstOrNull { it.id == id } ?: error(appText(R.string.vpn_select_client))
             if (profile.usesDION) {
-                check(store.dion().isNotBlank()) { "Войдите в DION в настройках приложения" }
+                check(store.dion().isNotBlank()) { appText(R.string.vpn_dion_sign_in) }
                 Mobile.setDIONAuthorization(store.dion(), object : AuthorizationStore {
                     override fun saveDION(record: String?): Boolean = record != null && store.renewDion(record)
                 })
             }
             val config = JSONObject(profile.config).put("cookie", store.cookie()).toString()
-            publish(VpnState(ConnectionPhase.CONNECTING, id, "Получаем доступ к серверу", target = profile.workers))
-            ConnectorState.log("Подключение: ${profile.name} · ${profile.mode}")
-            foreground("Подключение · ${profile.name}", id)
+            publish(VpnState(ConnectionPhase.CONNECTING, id, appText(R.string.vpn_getting_access), target = profile.workers))
+            ConnectorState.log(appText(R.string.vpn_connect_log, profile.name, profile.mode))
+            foreground(appText(R.string.vpn_connect_profile, profile.name), id)
             // Assignment is synchronous, so cancellation cannot orphan a native session.
             native = Mobile.newSession(config, object : Observer {
                 override fun protect(fd: Long): Boolean = this@ConnectorVpnService.protect(fd.toInt())
@@ -104,19 +104,19 @@ class ConnectorVpnService : VpnService() {
             val dns = settings.optString("dns").split(',').map { it.trim() }.filter { it.isNotBlank() && !it.contains(':') }
             (dns.ifEmpty { listOf("1.1.1.1", "1.0.0.1") }).forEach { builder.addDnsServer(it) }
             builder.setConfigureIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-            tun = builder.establish() ?: error("Android не разрешил создать VPN-интерфейс")
+            tun = builder.establish() ?: error(appText(R.string.vpn_interface_failed))
             native.attach(tun.fd.toLong())
             val started = System.currentTimeMillis()
-            publish(VpnState(ConnectionPhase.CONNECTED, id, "Соединение защищено", target = profile.workers, since = started))
-            foreground("Подключено · ${profile.name}", id, started)
-            ConnectorState.log("VPN подключён")
+            publish(VpnState(ConnectionPhase.CONNECTED, id, appText(R.string.vpn_secure), target = profile.workers, since = started))
+            foreground(appText(R.string.vpn_connected_profile, profile.name), id, started)
+            ConnectorState.log(appText(R.string.vpn_connected))
             val session = native
             callback = object : ConnectivityManager.NetworkCallback() {
                 private var initial = true
                 private fun changed() {
                     if (initial) { initial = false; return }
                     pathJob?.cancel()
-                    pathJob = scope.launch { delay(1000); if (generation.get() == request) { session.pathChanged(); ConnectorState.log("Обновляем соединение после смены сети") } }
+                    pathJob = scope.launch { delay(1000); if (generation.get() == request) { session.pathChanged(); ConnectorState.log(appText(R.string.vpn_network_changed)) } }
                 }
                 override fun onAvailable(network: Network) = changed()
                 override fun onLost(network: Network) = changed()
@@ -134,21 +134,21 @@ class ConnectorVpnService : VpnService() {
                     lastCallUrl = callUrl
                     ConnectorState.log("Using DION Call, URL Call: $callUrl")
                 }
-                publish(VpnState(ConnectionPhase.CONNECTED, id, "Соединение защищено", stats.optLong("up"), stats.optLong("down"),
+                publish(VpnState(ConnectionPhase.CONNECTED, id, appText(R.string.vpn_secure), stats.optLong("up"), stats.optLong("down"),
                     stats.optInt("workers"), stats.optInt("target"), started))
                 if (++notificationTick % 5 == 0 && generation.get() == request) {
                     val traffic = "↓ ${Formatter.formatShortFileSize(this, stats.optLong("down"))}  ·  ↑ ${Formatter.formatShortFileSize(this, stats.optLong("up"))}"
-                    foreground("Подключено · ${profile.name}", id, started, traffic, updateOnly = true)
+                    foreground(appText(R.string.vpn_connected_profile, profile.name), id, started, traffic, updateOnly = true)
                 }
                 delay(1000)
             }
         } catch (_: TimeoutCancellationException) {
-            publish(VpnState(ConnectionPhase.FAILED, id, "Сервер не ответил вовремя"))
-            ConnectorState.log("Сервер не ответил вовремя")
+            publish(VpnState(ConnectionPhase.FAILED, id, appText(R.string.vpn_server_timeout)))
+            ConnectorState.log(appText(R.string.vpn_server_timeout))
         } catch (_: CancellationException) {
-            if (generation.get() == request) ConnectorState.log("Подключение остановлено")
+            if (generation.get() == request) ConnectorState.log(appText(R.string.vpn_stopped))
         } catch (e: Exception) {
-            val message = if (e is TimeoutCancellationException) "Сервер не ответил вовремя" else (e.message ?: "Не удалось подключиться").take(500)
+            val message = if (e is TimeoutCancellationException) appText(R.string.vpn_server_timeout) else coreMessage(e.message ?: appText(R.string.connection_failed)).take(500)
             publish(VpnState(ConnectionPhase.FAILED, id, message))
             ConnectorState.log(message)
         } finally {
@@ -168,7 +168,7 @@ class ConnectorVpnService : VpnService() {
     private fun finish(request: Long, startId: Int) {
         if (generation.get() != request) return
         ConnectorState.state.value = VpnState()
-        ConnectorState.log("VPN отключён")
+        ConnectorState.log(appText(R.string.vpn_disconnected))
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelfResult(startId)
     }
@@ -183,13 +183,13 @@ class ConnectorVpnService : VpnService() {
         val details = listOfNotNull(message, traffic).joinToString("\n")
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(notificationLogo).setColor(Color.rgb(121, 80, 200))
-            .setContentTitle(if (started == null) "VBridge · Подключение VPN" else "VBridge · VPN подключён")
+            .setContentTitle(if (started == null) appText(R.string.vpn_notification_connecting) else appText(R.string.vpn_notification_connected))
             .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(details))
             .setSubText(traffic ?: "VBridge").setContentIntent(open).setOngoing(true)
             .setWhen(started ?: 0).setShowWhen(started != null).setUsesChronometer(started != null)
             .setOnlyAlertOnce(true).setSilent(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "Отключить", stop).addAction(0, "Переподключить", reconnect)
+            .addAction(0, appText(R.string.disconnect_action), stop).addAction(0, appText(R.string.reconnect_action), reconnect)
             .setCategory(NotificationCompat.CATEGORY_SERVICE).build()
         if (updateOnly) notifications.notify(NOTIFICATION, notification)
         else if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)

@@ -29,19 +29,19 @@ import kotlinx.coroutines.launch
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                TopAppBar(title = { Text("О приложении") }, navigationIcon = {
-                    IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
+                TopAppBar(title = { Text(appText(R.string.about_title)) }, navigationIcon = {
+                    IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, appText(R.string.back_action)) }
                 })
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(painterResource(R.drawable.vbridge_logo), "Значок VBridge", Modifier.size(112.dp).clip(RoundedCornerShape(26.dp)))
+                        Image(painterResource(R.drawable.vbridge_logo), appText(R.string.app_icon), Modifier.size(112.dp).clip(RoundedCornerShape(26.dp)))
                         Text("VBridge", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
-                        Text("Версия ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                        Text(appText(R.string.app_version, BuildConfig.VERSION_NAME), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                     }
-                    AboutLink("Репозиторий GitHub", "https://github.com/prodject/VBridge", Icons.Rounded.Code)
+                    AboutLink(appText(R.string.github_repository), "https://github.com/prodject/VBridge", Icons.Rounded.Code)
                     AboutLink("@prodject", "https://t.me/prodject", Icons.AutoMirrored.Rounded.Send)
-                    Text("Благодарности", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
+                    Text(appText(R.string.acknowledgements), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
                     listOf("nullcstring / turnbridge" to "https://github.com/nullcstring/turnbridge",
                         "samosvalishe / turn-proxy-android" to "https://github.com/samosvalishe/turn-proxy-android",
                         "WINGS-N / WINGSV" to "https://github.com/WINGS-N/WINGSV",
@@ -61,7 +61,7 @@ import kotlinx.coroutines.launch
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column {
         Surface(onClick = { runCatching { uriHandler.openUri(url) }.onFailure {
-            scope.launch { snackbar.showSnackbar("Не удалось открыть ссылку") }
+            scope.launch { snackbar.showSnackbar(appText(R.string.link_open_failed)) }
         } }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))

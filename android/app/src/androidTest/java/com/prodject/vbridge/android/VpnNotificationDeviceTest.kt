@@ -41,13 +41,13 @@ class VpnNotificationDeviceTest {
             val first = ConnectorState.state.value.since
             awaitState("VPN notification") { manager.activeNotifications.any { it.id == 7 } }
             val notification = manager.activeNotifications.first { it.id == 7 }.notification
-            assertTrue(notification.actions.any { it.title.toString() == "Отключить" })
-            notification.actions.first { it.title.toString() == "Переподключить" }.actionIntent.send()
+            assertTrue(notification.actions.any { it.title.toString() == appText(R.string.disconnect_action) })
+            notification.actions.first { it.title.toString() == appText(R.string.reconnect_action) }.actionIntent.send()
             awaitState("A new VPN session after reconnect") {
                 ConnectorState.state.value.let { it.phase == ConnectionPhase.CONNECTED && it.since > first && it.clientId == id }
             }
             manager.activeNotifications.first { it.id == 7 }.notification.actions
-                .first { it.title.toString() == "Отключить" }.actionIntent.send()
+                .first { it.title.toString() == appText(R.string.disconnect_action) }.actionIntent.send()
             awaitState("Disconnected and notification removed", 15_000) {
                 ConnectorState.state.value.phase == ConnectionPhase.IDLE && manager.activeNotifications.none { it.id == 7 }
             }

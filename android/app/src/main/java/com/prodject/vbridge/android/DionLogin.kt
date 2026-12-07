@@ -89,7 +89,7 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 resetting = false; loading = false
-                error = "Не удалось сбросить браузерную сессию DION. Нажмите «Начать вход заново»."
+                error = appText(R.string.dion_reset_failed)
             } finally { resetDocumentReady = null }
         }
     }
@@ -100,7 +100,7 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
         scope.launch {
             var restart = false
             try {
-                val view = web ?: throw IllegalStateException("Страница входа не готова")
+                val view = web ?: throw IllegalStateException(appText(R.string.dion_page_not_ready))
                 val ready = CompletableDeferred<Unit>(); blanked = ready
                 view.stopLoading(); view.loadUrl("about:blank")
                 withTimeout(5000) { ready.await() }
@@ -109,7 +109,7 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
                 onComplete(record)
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                error = if (e is TimeoutCancellationException) "Страница входа не остановилась. Повторите вход." else e.message?.take(250) ?: "Не удалось сохранить сессию DION"
+                error = if (e is TimeoutCancellationException) appText(R.string.dion_page_not_stopped) else e.message?.let(::coreMessage)?.take(250) ?: appText(R.string.dion_save_failed)
                 restart = true
             } finally { saving = false; blanked = null }
             if (restart) restartLogin(clearError = false)
@@ -128,13 +128,13 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
             val ready = evaluateDionFlag(view, """(() => Array.from(document.querySelectorAll('input:not([type="hidden"])')).some(e => !e.disabled && !e.readOnly && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0))()""")
             if (ready) { loading = false; return@LaunchedEffect }
         }
-        ConnectorState.log("DION: форма входа не появилась после загрузки страницы")
+        ConnectorState.log(appText(R.string.dion_form_missing))
         if (!watchdogRetried) {
             watchdogRetried = true
             restartLogin()
         } else {
             loading = false
-            error = "DION не загрузил форму входа за 30 секунд. Проверьте сеть и нажмите «Начать вход заново»."
+            error = appText(R.string.dion_form_timeout)
         }
     }
 
@@ -142,15 +142,15 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onDismiss, enabled = !saving) { Text("Закрыть") }
-                    TextButton(enabled = !saving && !resetting, onClick = { saveSession() }) { Text(if (saving) "Сохраняем…" else "Сохранить сессию") }
+                    TextButton(onClick = onDismiss, enabled = !saving) { Text(appText(R.string.close_action)) }
+                    TextButton(enabled = !saving && !resetting, onClick = { saveSession() }) { Text(if (saving) appText(R.string.session_saving) else appText(R.string.session_save)) }
                 }
                 Text("DION Authorization", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
-                Text("Сначала укажите почту, затем пароль и сохраните сессию. Пароль остаётся на сайте DION.", modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                Text(appText(R.string.dion_sign_in_hint), modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 TextButton(enabled = !saving && !resetting, onClick = {
                     rootRecoveries = 0; automaticSaveAttempted = false; watchdogRetried = false
                     restartLogin()
-                }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Изменить почту / начать вход заново") }
+                }, modifier = Modifier.padding(horizontal = 12.dp)) { Text(appText(R.string.dion_restart)) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
                 if (saving || resetting || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else if (progress in 0..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
@@ -194,12 +194,12 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
                                 } else view?.postInvalidateOnAnimation()
                             }
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, failure: WebResourceError?) {
-                                if (request?.isForMainFrame == true && !saving) { loading = false; error = "Не удалось загрузить вход DION. Проверьте сеть и начните вход заново." }
-                                ConnectorState.log("DION: ошибка загрузки ${failure?.errorCode ?: 0} (основная страница: ${request?.isForMainFrame == true})")
+                                if (request?.isForMainFrame == true && !saving) { loading = false; error = appText(R.string.dion_load_failed) }
+                                ConnectorState.log(appText(R.string.dion_load_error_log, failure?.errorCode ?: 0, request?.isForMainFrame == true))
                             }
                             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
-                                if (request?.isForMainFrame == true) { loading = false; error = "DION вернул HTTP ${response?.statusCode ?: 0}. Повторите вход позже." }
-                                ConnectorState.log("DION: HTTP ${response?.statusCode ?: 0} (основная страница: ${request?.isForMainFrame == true})")
+                                if (request?.isForMainFrame == true) { loading = false; error = appText(R.string.dion_http_error, response?.statusCode ?: 0) }
+                                ConnectorState.log(appText(R.string.dion_http_log, response?.statusCode ?: 0, request?.isForMainFrame == true))
                             }
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 if (request == null) return true
@@ -215,16 +215,16 @@ private fun dionCookies(): String = dionCookieLocations.flatMap {
                                             if (!automaticSaveAttempted) {
                                                 automaticSaveAttempted = true
                                                 saveSession() // native whoami must confirm a non-guest account
-                                            } else error = "Завершите вход и нажмите «Сохранить сессию»."
+                                            } else error = appText(R.string.dion_finish_sign_in)
                                         } else if (rootRecoveries < 1) {
                                             rootRecoveries++
                                             restartLogin()
-                                        } else error = "DION не завершил вход. Начните вход заново."
+                                        } else error = appText(R.string.dion_sign_in_incomplete)
                                     }
                                     return true
                                 }
                                 val allowed = url.scheme == "https" && dionOrigins.any { it == "https://${url.host}" }
-                                if (!allowed) error = "DION предложил неподдерживаемый переход. Начните вход заново."
+                                if (!allowed) error = appText(R.string.dion_navigation_blocked)
                                 return !allowed
                             }
                         }

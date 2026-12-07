@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal data class ClientProfile(val id: String, val config: String) {
     private val json get() = JSONObject(config)
-    val name get() = json.optString("name", "Мой клиент")
+    val name get() = json.optString("name", appText(R.string.client_default_name))
     val host get() = json.optString("host")
     val port get() = json.optInt("port")
     val mode get() = json.optString("mode", "csqtt").uppercase()
@@ -44,7 +44,7 @@ internal class ClientStore(context: Context) {
     @Synchronized private fun read(): JSONObject {
         val encoded = preferences.getString("vault", null) ?: return JSONObject()
         val blob = Base64.decode(encoded, Base64.NO_WRAP)
-        require(blob.size >= 28) { "Повреждено хранилище клиентов" }
+        require(blob.size >= 28) { appText(R.string.vault_corrupted) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, blob.copyOfRange(0, 12)))
         return JSONObject(String(cipher.doFinal(blob.copyOfRange(12, blob.size)), Charsets.UTF_8))
@@ -52,7 +52,7 @@ internal class ClientStore(context: Context) {
     @Synchronized private fun write(value: JSONObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val data = cipher.iv + cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8))
-        check(preferences.edit().putString("vault", Base64.encodeToString(data, Base64.NO_WRAP)).commit()) { "Не удалось сохранить клиента" }
+        check(preferences.edit().putString("vault", Base64.encodeToString(data, Base64.NO_WRAP)).commit()) { appText(R.string.client_save_failed) }
     }
     @Synchronized fun profiles(): List<ClientProfile> {
         val array = read().optJSONArray("clients") ?: return emptyList()
@@ -89,7 +89,7 @@ internal class ClientStore(context: Context) {
 internal enum class ConnectionPhase { IDLE, CONNECTING, CONNECTED, FAILED }
 internal data class VpnState(
     val phase: ConnectionPhase = ConnectionPhase.IDLE, val clientId: String? = null,
-    val message: String = "Готов к подключению", val up: Long = 0, val down: Long = 0,
+    val message: String = appText(R.string.ready_to_connect), val up: Long = 0, val down: Long = 0,
     val workers: Int = 0, val target: Int = 0, val since: Long = 0,
 )
 internal data class LogEntry(val time: Long, val message: String)

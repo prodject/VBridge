@@ -47,7 +47,7 @@ import java.util.Locale
             .padding(if (large) 32.dp else 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (connected) Color(0xFFC8B2FF) else Color(0xFFBFB2D4)))
-                Text(if (connected) "СОЕДИНЕНИЕ ЗАЩИЩЕНО" else if (connecting) "УСТАНАВЛИВАЕМ СВЯЗЬ" else "ГОТОВ К ПОДКЛЮЧЕНИЮ", fontSize = if (large) 13.sp else 10.sp, letterSpacing = 1.2.sp, color = Color(0xFFDCCFF0))
+                Text(if (connected) appText(R.string.status_secure) else if (connecting) appText(R.string.status_connecting) else appText(R.string.status_ready), fontSize = if (large) 13.sp else 10.sp, letterSpacing = 1.2.sp, color = Color(0xFFDCCFF0))
             }
             Spacer(Modifier.height(16.dp))
             val pulseScale = if (connecting) {
@@ -61,43 +61,43 @@ import java.util.Locale
                 FilledIconButton(onClick = onConnect, modifier = Modifier.size(if (large) 120.dp else 84.dp), shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (connected) Color(0xFFC7AEFF) else Color(0xFFE4D5FF), contentColor = Color(0xFF432C70))) {
                     if (connecting) CircularProgressIndicator(color = Color(0xFF432C70), modifier = Modifier.size(42.dp), strokeWidth = 3.dp)
-                    else Icon(Icons.Rounded.PowerSettingsNew, if (connected) "Отключить VPN" else if (profile == null) "Добавить клиента" else "Подключить VPN", Modifier.size(if (large) 64.dp else 48.dp))
+                    else Icon(Icons.Rounded.PowerSettingsNew, if (connected) appText(R.string.vpn_disconnect) else if (profile == null) appText(R.string.client_add) else appText(R.string.vpn_connect), Modifier.size(if (large) 64.dp else 48.dp))
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text(if (connected) "Подключено" else if (connecting) "Подключаемся…" else "Подключиться", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (large) 24.sp else 18.sp)
-            Text(if (connecting) "Нажмите, чтобы отменить" else if (connected) duration(now - state.since) else "SRTP / CSQTT · защищённый туннель", color = Color(0xFFC6B6DD), fontSize = if (large) 16.sp else 12.sp, modifier = Modifier.padding(top = 7.dp))
+            Text(if (connected) appText(R.string.connected) else if (connecting) appText(R.string.connecting) else appText(R.string.connect_action), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (large) 24.sp else 18.sp)
+            Text(if (connecting) appText(R.string.connection_cancel_hint) else if (connected) duration(now - state.since) else appText(R.string.secure_tunnel_hint), color = Color(0xFFC6B6DD), fontSize = if (large) 16.sp else 12.sp, modifier = Modifier.padding(top = 7.dp))
         }
         if (state.phase == ConnectionPhase.FAILED) Card(colors = CardDefaults.cardColors(containerColor = colors.errorContainer), shape = RoundedCornerShape(20.dp)) {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Rounded.Info, null, tint = colors.onErrorContainer)
-                Column { Text("Не удалось подключиться", fontWeight = FontWeight.SemiBold, color = colors.onErrorContainer); Text(state.message, fontSize = 13.sp, color = colors.onErrorContainer, modifier = Modifier.padding(top = 4.dp)) }
+                Column { Text(appText(R.string.connection_failed), fontWeight = FontWeight.SemiBold, color = colors.onErrorContainer); Text(state.message, fontSize = 13.sp, color = colors.onErrorContainer, modifier = Modifier.padding(top = 4.dp)) }
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Активный клиент", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            TextButton(onClick = onClients) { Text(if (profile == null) "Добавить" else "Выбрать", fontSize = 12.sp) }
+            Text(appText(R.string.active_client), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = onClients) { Text(if (profile == null) appText(R.string.add_action) else appText(R.string.select_action), fontSize = 12.sp) }
         }
         Surface(onClick = onClients, shape = RoundedCornerShape(22.dp), color = colors.surface) {
             Row(Modifier.fillMaxWidth().padding(if (large) 24.dp else 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(colors.secondaryContainer), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Dns, null, tint = colors.onSecondaryContainer) }
                 Column(Modifier.weight(1f)) {
-                    Text(profile?.name ?: "Добавьте первого клиента", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(profile?.endpoint ?: "По ссылке, QR-коду или из файла", fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                    Text(profile?.name ?: appText(R.string.client_add_first), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(profile?.endpoint ?: appText(R.string.client_import_methods), fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
                 }
                 Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Загружено", if (connected) bytes(state.down) else "—", Icons.Rounded.SouthWest, Modifier.weight(1f))
-            StatCard("Отправлено", if (connected) bytes(state.up) else "—", Icons.Rounded.NorthEast, Modifier.weight(1f))
+            StatCard(appText(R.string.traffic_downloaded), if (connected) bytes(state.down) else "—", Icons.Rounded.SouthWest, Modifier.weight(1f))
+            StatCard(appText(R.string.traffic_uploaded), if (connected) bytes(state.up) else "—", Icons.Rounded.NorthEast, Modifier.weight(1f))
         }
         if (connected) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Icon(Icons.Rounded.Hub, null, Modifier.size(14.dp), tint = colors.primary)
-            Text("  ${state.workers} из ${state.target} потоков активны", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            Text(appText(R.string.workers_active, state.workers, state.target), fontSize = 12.sp, color = colors.onSurfaceVariant)
         } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
-            Text("  Клиенты хранятся только на вашем устройстве", fontSize = 11.sp, color = colors.onSurfaceVariant)
+            Text(appText(R.string.clients_private), fontSize = 11.sp, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -125,15 +125,15 @@ import java.util.Locale
     val display = LocalConnectorDisplay.current
     Column(Modifier.fillMaxSize().padding(horizontal = display.horizontalPadding)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Клиенты", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("Сохранённые конфигурации SRTP / CSQTT", fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp)) }
-            FilledIconButton(onClick = onAdd, modifier = Modifier.size(if (display.largePortrait) 56.dp else 48.dp)) { Icon(Icons.Rounded.Add, "Добавить клиента") }
+            Column(Modifier.weight(1f)) { Text(appText(R.string.clients_tab), fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text(appText(R.string.clients_subtitle), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp)) }
+            FilledIconButton(onClick = onAdd, modifier = Modifier.size(if (display.largePortrait) 56.dp else 48.dp)) { Icon(Icons.Rounded.Add, appText(R.string.client_add)) }
         }
         if (profiles.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Box(Modifier.size(92.dp).clip(RoundedCornerShape(28.dp)).background(colors.secondaryContainer), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.QrCode2, null, Modifier.size(44.dp), tint = colors.primary) }
-                Text("Клиенты не добавлены", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-                Text("Импортируйте конфигурацию клиента\nпо ссылке, QR-коду или из файла.", color = colors.onSurfaceVariant, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                Button(onClick = onAdd) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Text(" Добавить клиента") }
+                Text(appText(R.string.clients_empty), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                Text(appText(R.string.clients_empty_hint), color = colors.onSurfaceVariant, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Button(onClick = onAdd) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Text(appText(R.string.client_add_spaced)) }
             }
         } else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(profiles, key = { it.id }) { p ->
@@ -146,14 +146,14 @@ import java.util.Locale
                         Column(Modifier.weight(1f)) {
                             Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(p.endpoint, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (active) "Подключён · ${p.mode}" else "${p.mode} · ${p.workers} потоков", fontSize = 10.sp, color = colors.primary, modifier = Modifier.padding(top = 5.dp))
+                            Text(if (active) appText(R.string.client_connected_mode, p.mode) else appText(R.string.client_mode_workers, p.mode, p.workers), fontSize = 10.sp, color = colors.primary, modifier = Modifier.padding(top = 5.dp))
                         }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Действия с клиентом ${p.name}") }
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, appText(R.string.client_actions, p.name)) }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text("Изменить") }, onClick = { menu = false; onEdit(p) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
-                                DropdownMenuItem(text = { Text("Экспорт JSON") }, onClick = { menu = false; onExport(p) }, leadingIcon = { Icon(Icons.Rounded.IosShare, null) })
-                                DropdownMenuItem(text = { Text("Удалить") }, onClick = { menu = false; onDelete(p) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) })
+                                DropdownMenuItem(text = { Text(appText(R.string.edit_action)) }, onClick = { menu = false; onEdit(p) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
+                                DropdownMenuItem(text = { Text(appText(R.string.export_json)) }, onClick = { menu = false; onExport(p) }, leadingIcon = { Icon(Icons.Rounded.IosShare, null) })
+                                DropdownMenuItem(text = { Text(appText(R.string.delete_action)) }, onClick = { menu = false; onDelete(p) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) })
                             }
                         }
                     }
@@ -168,15 +168,15 @@ import java.util.Locale
     val display = LocalConnectorDisplay.current
     Column(Modifier.fillMaxSize().padding(horizontal = display.horizontalPadding)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Журнал подключений", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("События текущего сеанса приложения", fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
-            IconButton(onClick = onExport, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.IosShare, "Экспорт журнала") }
-            IconButton(onClick = onClear) { Icon(Icons.Rounded.DeleteSweep, "Очистить журнал") }
+            Column(Modifier.weight(1f)) { Text(appText(R.string.logs_title), fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text(appText(R.string.logs_subtitle), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+            IconButton(onClick = onExport, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.IosShare, appText(R.string.logs_export)) }
+            IconButton(onClick = onClear) { Icon(Icons.Rounded.DeleteSweep, appText(R.string.logs_clear)) }
         }
         if (logs.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Icon(Icons.AutoMirrored.Rounded.Notes, null, Modifier.size(42.dp), tint = colors.primary)
-                Text("Журнал пуст", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Text("Здесь появятся события подключения", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                Text(appText(R.string.logs_empty), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text(appText(R.string.logs_empty_hint), fontSize = 12.sp, color = colors.onSurfaceVariant)
             }
         } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(logs.reversed()) { entry -> Surface(shape = RoundedCornerShape(16.dp), color = colors.surface) {
@@ -184,12 +184,12 @@ import java.util.Locale
                     Text(SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(entry.time)), fontSize = 10.sp, color = colors.primary, fontWeight = FontWeight.Medium)
                     SelectionContainer { Text(entry.message, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 5.dp)) }
                     Regex("https://dion\\.vc/event/[A-Za-z0-9._~%=-]+").find(entry.message)?.value?.let { call ->
-                        TextButton(onClick = { runCatching { uriHandler.openUri(call) } }) { Text("Открыть звонок DION") }
+                        TextButton(onClick = { runCatching { uriHandler.openUri(call) } }) { Text(appText(R.string.dion_open_call)) }
                     }
                 }
             } }
         }
     }
 }
-internal fun bytes(count: Long): String = when { count < 1024 -> "$count Б"; count < 1024 * 1024 -> "%.1f КБ".format(count / 1024.0); count < 1024 * 1024 * 1024 -> "%.1f МБ".format(count / 1048576.0); else -> "%.2f ГБ".format(count / 1073741824.0) }
+internal fun bytes(count: Long): String = when { count < 1024 -> appText(R.string.bytes_value, count); count < 1024 * 1024 -> appText(R.string.kilobytes_value).format(count / 1024.0); count < 1024 * 1024 * 1024 -> appText(R.string.megabytes_value).format(count / 1048576.0); else -> appText(R.string.gigabytes_value).format(count / 1073741824.0) }
 internal fun duration(ms: Long): String { val seconds = (ms.coerceAtLeast(0) / 1000); return "%02d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) }

@@ -26,21 +26,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 TopAppBar(title = { Text("VBridge Share") }, navigationIcon = {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Закрыть") }
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, appText(R.string.close_action)) }
                 })
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     item {
                         Text(message)
-                        Text("Оба устройства должны быть в одной Wi-Fi-сети с открытым VBridge. Передаётся только профиль, без входа DION и VK.",
+                        Text(appText(R.string.share_hint),
                             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
-                        Text("Это копия того же WireGuard-клиента. Не подключайте её одновременно на двух устройствах.",
+                        Text(appText(R.string.share_wg_warning),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
                     }
                     if (profile != null) {
-                        item { Text("Профиль: ${profile.name}", fontWeight = FontWeight.SemiBold) }
+                        item { Text(appText(R.string.share_profile, profile.name), fontWeight = FontWeight.SemiBold) }
                         if (devices.isEmpty()) item {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                CircularProgressIndicator(Modifier.size(24.dp)); Text("Ищем устройства…")
+                                CircularProgressIndicator(Modifier.size(24.dp)); Text(appText(R.string.share_searching))
                             }
                         }
                         items(devices, key = { it.name }) { device ->
@@ -48,9 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
                                 Icon(Icons.Rounded.Wifi, null); Spacer(Modifier.width(12.dp)); Text(device.name)
                             }
                         }
-                    } else item { Text("Устройство готово принимать профили. Для отправки выберите SRTP-клиента.") }
+                    } else item { Text(appText(R.string.share_receive_hint)) }
                     if (status.id.isNotBlank()) item {
-                        TextButton(onClick = { share.clear() }) { Text("Отменить передачу") }
+                        TextButton(onClick = { share.clear() }) { Text(appText(R.string.share_cancel)) }
                     }
                 }
             }
@@ -63,18 +63,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
     if (state.state == "confirm") AlertDialog(
         onDismissRequest = { share.confirm(false) }, title = { Text("VBridge Share") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("${state.peer}\nПрофиль: ${state.profile}")
+            Text(appText(R.string.share_confirm_profile, state.peer, state.profile))
             Text(state.code, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Text("Сверьте код на обоих устройствах. Авторизация DION не передаётся.")
+            Text(appText(R.string.share_confirm_hint))
         } },
-        confirmButton = { TextButton(onClick = { share.confirm(true) }) { Text("Коды совпадают") } },
-        dismissButton = { TextButton(onClick = { share.confirm(false) }) { Text("Отмена") } },
+        confirmButton = { TextButton(onClick = { share.confirm(true) }) { Text(appText(R.string.share_codes_match)) } },
+        dismissButton = { TextButton(onClick = { share.confirm(false) }) { Text(appText(R.string.cancel_action)) } },
     )
     if (state.state == "done" || state.state == "error") AlertDialog(
         onDismissRequest = { share.clear() }, title = { Text("VBridge Share") },
-        text = { Text(if (state.state == "error") "Передача не завершена. Проверьте Wi-Fi и повторите попытку."
-            else if (state.direction == "receive") "SRTP-профиль сохранён. Подключитесь вручную. Для DION войдите в аккаунт на этом устройстве."
-            else "SRTP-профиль передан.") },
+        text = { Text(if (state.state == "error") appText(R.string.share_incomplete)
+            else if (state.direction == "receive") appText(R.string.share_received_hint)
+            else appText(R.string.share_sent)) },
         confirmButton = { TextButton(onClick = { share.clear() }) { Text("OK") } },
     )
 }

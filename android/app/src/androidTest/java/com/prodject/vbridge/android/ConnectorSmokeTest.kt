@@ -28,13 +28,13 @@ class ConnectorSmokeTest {
 
     @Test fun clientListAndImportSheetAreUsable() {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        assertTrue(device.wait(Until.hasObject(By.text("Клиенты")), 10_000))
-        device.findObject(By.text("Клиенты")).click()
-        assertTrue(device.wait(Until.hasObject(By.desc("Добавить клиента")), 5_000))
-        device.findObject(By.desc("Добавить клиента")).click()
-        assertTrue(device.wait(Until.hasObject(By.text("Добавить клиента")), 5_000))
-        assertTrue(device.hasObject(By.text("QR-код")))
-        assertTrue(device.hasObject(By.text("Из файла")))
+        assertTrue(device.wait(Until.hasObject(By.text(appText(R.string.clients_tab))), 10_000))
+        device.findObject(By.text(appText(R.string.clients_tab))).click()
+        assertTrue(device.wait(Until.hasObject(By.desc(appText(R.string.client_add))), 5_000))
+        device.findObject(By.desc(appText(R.string.client_add))).click()
+        assertTrue(device.wait(Until.hasObject(By.text(appText(R.string.client_add))), 5_000))
+        assertTrue(device.hasObject(By.text(appText(R.string.qr_code))))
+        assertTrue(device.hasObject(By.text(appText(R.string.import_file))))
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
@@ -43,7 +43,7 @@ class ConnectorSmokeTest {
             screen.setContent { MaterialTheme { VkLogin(onDismiss = {}, onComplete = {}) } }
         }
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        assertTrue(device.wait(Until.hasObject(By.text("Вход в VK")), 5_000))
+        assertTrue(device.wait(Until.hasObject(By.text(appText(R.string.vk_login_title))), 5_000))
         fun findWebView(view: View): WebView? {
             if (view is WebView) return view
             if (view is ViewGroup) for (i in 0 until view.childCount) findWebView(view.getChildAt(i))?.let { return it }
