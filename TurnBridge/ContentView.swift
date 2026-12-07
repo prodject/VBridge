@@ -3028,22 +3028,22 @@ struct ContentView: View {
         return await withCheckedContinuation { continuation in
             guard let manager = tunnelManagerStore.manager,
                   let session = manager.connection as? NETunnelProviderSession,
-                  session.status == .connected,
-                  let configuration = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration,
-                  let message = try? JSONSerialization.data(withJSONObject: ["command": "get_runtime_status"]) else {
+                  session.status == .connected else {
                 continuation.resume(returning: nil)
                 return
             }
 
-            ProviderControlChannel.send(message, session: session, configuration: configuration) { response in
+            guard (try? session.sendProviderMessage(Data([0]), responseHandler: { response in
                 guard let response,
-                      let stats = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any],
-                      let rx = (stats["rx_bytes"] ?? stats["total_bytes_down"]) as? NSNumber,
-                      let tx = (stats["tx_bytes"] ?? stats["total_bytes_up"]) as? NSNumber else {
+                      let settings = String(data: response, encoding: .utf8),
+                      let totals = runtimeTransferBytes(from: settings) else {
                     continuation.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: (rx.uint64Value, tx.uint64Value))
+                continuation.resume(returning: totals)
+            })) != nil else {
+                continuation.resume(returning: nil)
+                return
             }
         }
     }

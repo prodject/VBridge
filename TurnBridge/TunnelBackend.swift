@@ -577,7 +577,7 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
                 options = (options ?? [:]).merging(["dionAuthorization": json as NSString]) { _, new in new }
             }
             try session.startVPNTunnel(options: options)
-            scheduleProviderLaunchProbe(session, configuration: recoveryConfiguration?.providerConfiguration ?? [:])
+            scheduleProviderLaunchProbe(session)
             schedulePostStartDiagnosticIfNeeded(
                 session: session,
                 providerBundleIdentifier: providerBundleIdentifier,
@@ -598,33 +598,25 @@ final class NetworkExtensionTunnelBackend: TunnelBackend {
         }
     }
 
-    private func scheduleProviderLaunchProbe(_ session: NETunnelProviderSession, configuration: [String: Any]) {
-        guard let probe = try? JSONSerialization.data(withJSONObject: ["command": "get_runtime_status"]),
-              let diagnostics = try? JSONSerialization.data(withJSONObject: ["command": "get_provider_diagnostics"]) else { return }
-        // Re-signed builds can reject system messages while the authenticated
-        // loopback channel still works. Probe the same channel as telemetry.
+    private func scheduleProviderLaunchProbe(_ session: NETunnelProviderSession) {
+        // NETunnelProviderSession messages do not use an App Group container.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            guard session.status == .connected || session.status == .reasserting else { return }
-            SharedLogger.debug("Packet tunnel provider probe requested")
-            ProviderControlChannel.send(probe, session: session, configuration: configuration) { response in
-                guard let response, let text = String(data: response, encoding: .utf8), !text.isEmpty else {
-                    SharedLogger.warning("Packet tunnel provider did not respond through system or local control channels")
-                    return
+            let message = Data("vbridge_provider_probe".utf8)
+            do {
+                try session.sendProviderMessage(message) { response in
+                    DispatchQueue.main.async {
+                        guard let response,
+                              let text = String(data: response, encoding: .utf8),
+                              !text.isEmpty else {
+                            SharedLogger.warning("Packet tunnel provider probe returned no response")
+                            return
+                        }
+                        SharedLogger.info("Packet tunnel provider probe: \(text)")
+                    }
                 }
-                SharedLogger.info("Packet tunnel provider runtime: \(text)")
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) {
-            guard !SharedLogger.hasAppGroupContainer,
-                  session.status == .connected || session.status == .reasserting else { return }
-            ProviderControlChannel.send(diagnostics, session: session, configuration: configuration) { response in
-                guard let response, let text = String(data: response, encoding: .utf8), !text.isEmpty else {
-                    SharedLogger.warning("Provider diagnostics unavailable; open Logs and request diagnostics after reconnecting")
-                    return
-                }
-                SharedLogger.info("Provider diagnostics begin", source: .tunnel)
-                for line in text.split(separator: "\n") { SharedLogger.info(String(line), source: .tunnel) }
-                SharedLogger.info("Provider diagnostics end", source: .tunnel)
+                SharedLogger.debug("Packet tunnel provider probe requested")
+            } catch {
+                SharedLogger.error("Packet tunnel provider probe failed: \(error.localizedDescription)")
             }
         }
     }

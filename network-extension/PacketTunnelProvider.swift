@@ -1662,31 +1662,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let completionHandler = completionHandler else { return }
 
         if let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any] {
-            if request["command"] as? String == "get_provider_diagnostics" {
-                DispatchQueue.global(qos: .utility).async {
-                    // Extension-local logs remain available without App Groups.
-                    // Never export raw WireGuard UAPI (it includes private keys).
-                    var text = "Provider diagnostics\n"
-                    if let trace = providerTraceDumpData() {
-                        text += String(decoding: trace, as: UTF8.self) + "\n"
-                    }
-                    if let stats = VBridgeWGGetStats(self.vbridgeTunnelHandle) {
-                        text += "Runtime: " + String(cString: stats) + "\n"
-                        VBridgeWGFreeCString(stats)
-                    }
-                    if let config = VBridgeWGGetConfig(self.vbridgeTunnelHandle) {
-                        defer { free(UnsafeMutableRawPointer(config)) }
-                        let allowed = Set(["last_handshake_time_sec", "last_handshake_time_nsec", "tx_bytes", "rx_bytes"])
-                        for line in String(cString: config).split(separator: "\n") {
-                            let key = line.split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
-                            if allowed.contains(key) { text += "WireGuard: \(line)\n" }
-                        }
-                    }
-                    text += "Provider log tail:\n" + SharedLogger.diagnosticTail()
-                    completionHandler(Data(String(decoding: text.utf8.suffix(96 * 1024), as: UTF8.self).utf8))
-                }
-                return
-            }
             if request["command"] as? String == "clear_dion_session",
                let id = request["authorization_id"] as? String,
                ProviderDIONSessionStore.load(authorizationID: id) != nil {

@@ -82,7 +82,7 @@ enum ProviderControlChannel {
                               let encoded = envelope["message"], let message = Data(base64Encoded: encoded),
                               let command = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any],
                               let name = command["command"] as? String,
-                              ["get_runtime_status", "set_bypass", "get_provider_diagnostics"].contains(name) else { close(); return }
+                              ["get_runtime_status", "set_bypass"].contains(name) else { close(); return }
                         handler(message) { response in
                             DispatchQueue.main.async {
                                 guard self.frames[id] != nil else { return }

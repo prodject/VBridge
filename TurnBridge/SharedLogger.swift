@@ -321,11 +321,12 @@ public struct SharedLogger {
         }
 #endif
 
-        // Keep extension logs in its own sandbox when sharing is unavailable.
-        // The authenticated provider channel can export this file to the app.
-        let directory: FileManager.SearchPathDirectory = Bundle.main.bundlePath.hasSuffix(".appex")
-            ? .cachesDirectory : .documentDirectory
-        guard let documents = FileManager.default.urls(for: directory, in: .userDomainMask).first else {
+        // Main-app fallback for improperly re-signed builds where the App
+        // Group entitlement is absent. The Network Extension cannot share this
+        // file, but app-side logs and UI remain usable instead of showing a
+        // broken empty state.
+        guard !Bundle.main.bundlePath.hasSuffix(".appex"),
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             return nil
         }
         return documents.appendingPathComponent("vpn_tunnel.log")
@@ -627,23 +628,6 @@ public struct SharedLogger {
             return []
         }
         return content.components(separatedBy: "\n").filter { !$0.isEmpty }
-    }
-
-    // Bound file I/O and channel payloads even when a session has logged for hours.
-    nonisolated static func diagnosticTail() -> String {
-        guard let url = logFileURL, let file = try? FileHandle(forReadingFrom: url) else { return "" }
-        defer { try? file.close() }
-        do {
-            let size = try file.seekToEnd()
-            let limit: UInt64 = 48 * 1024
-            try file.seek(toOffset: size > limit ? size - limit : 0)
-            let data = try file.read(upToCount: Int(limit)) ?? Data()
-            var text = String(decoding: data, as: UTF8.self)
-            if size > limit, let newline = text.firstIndex(of: "\n") {
-                text = String(text[text.index(after: newline)...])
-            }
-            return text
-        } catch { return "" }
     }
 
     nonisolated public static func logAvailabilityDescription() -> String {
