@@ -1,6 +1,7 @@
 package com.prodject.vbridge.android
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.ClipData
 import androidx.core.content.FileProvider
@@ -65,6 +66,9 @@ import kotlinx.coroutines.Job
 
 class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<String?>(null)
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(portraitDisplayContext(newBase))
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

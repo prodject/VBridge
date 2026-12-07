@@ -7,9 +7,10 @@ or PolyForm-licensed Android source is copied into this application.
 ## Included
 
 - Portrait layout for vertical ecarx head-unit displays: system-bar/cutout
-  insets, a centered content column capped at 840 dp, and larger connection
-  controls on wide portrait windows. Compact phone windows keep their smaller
-  layout; screens remain scrollable when the keyboard or split-screen reduces space.
+  insets, full-width content, and an activity-local UI scale that enlarges text,
+  controls, forms and dialogs on wide portrait windows. Compact phone windows
+  keep their smaller layout; screens remain scrollable when the keyboard or
+  split-screen reduces space.
 - SRTP `vkturnproxy://import?data=...` and `vbridge://...` links, encrypted
   CSQTT links, QR scanning, JSON file import/export and manual entry.
 - Saved clients, rename/edit/delete, 3–100 requested streams.
