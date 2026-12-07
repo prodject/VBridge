@@ -69,6 +69,10 @@ struct LogView: View {
         }
         .onAppear {
             startMonitoring()
+            if !SharedLogger.hasAppGroupContainer,
+               tunnelManagerStore.manager?.connection.status == .connected {
+                fetchProviderTrace()
+            }
         }
         .onDisappear {
             stopMonitoring()
@@ -362,20 +366,17 @@ struct LogView: View {
             defer { isFetchingProviderTrace = false }
 
             guard let manager = tunnelManagerStore.manager,
-                  let session = manager.connection as? NETunnelProviderSession else {
+                  let session = manager.connection as? NETunnelProviderSession,
+                  let configuration = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration,
+                  let message = try? JSONSerialization.data(withJSONObject: ["command": "get_provider_diagnostics"]) else {
                 SharedLogger.warning("Provider trace unavailable: tunnel extension session is not active")
                 await loadLogs()
                 return
             }
 
             let response = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
-                do {
-                    try session.sendProviderMessage(Data("vbridge_provider_trace_dump".utf8)) { data in
-                        continuation.resume(returning: data)
-                    }
-                } catch {
-                    SharedLogger.warning("Provider trace request failed: \(error.localizedDescription)")
-                    continuation.resume(returning: nil)
+                ProviderControlChannel.send(message, session: session, configuration: configuration) { data in
+                    continuation.resume(returning: data)
                 }
             }
 
