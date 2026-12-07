@@ -71,7 +71,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
     static let shared = VBridgeShare()
     static let serviceType = "_vbridge-share._tcp."
     @Published var peers: [VBridgeSharePeer] = []
-    @Published var message = "Откройте VBridge на другом устройстве в той же Wi-Fi-сети."
+    @Published var message = "Open VBridge on another device on the same Wi-Fi network."
     @Published var busy = false
     private let browser = NetServiceBrowser()
     private var publication: NetService?
@@ -86,7 +86,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
     private var importProfile: ((VPNProfile) -> Void)?
 
     static func failure() -> NSError {
-        NSError(domain: "VBridge.Share", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось передать SRTP-профиль. Проверьте локальную сеть и повторите попытку."])
+        NSError(domain: "VBridge.Share", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not transfer the SRTP profile. Check the local network and try again."])
     }
 
     private func control(_ request: [String: Any]) throws -> [String: Any] {
@@ -117,7 +117,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
             browser.delegate = self
             browser.searchForServices(ofType: Self.serviceType, inDomain: "local.")
             timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.poll() }
-            message = "Откройте VBridge на другом устройстве в той же Wi-Fi-сети."
+            message = "Open VBridge on another device on the same Wi-Fi network."
         } catch { stop(); message = error.localizedDescription }
     }
 
@@ -134,7 +134,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
     func send(_ profile: VBridgeShareProfile, to peer: VBridgeSharePeer) {
         guard !busy, let payload = profile.json else { return }
         busy = true
-        message = "Подключаемся к \(peer.name)…"
+        message = "Connecting to \(peer.name)…"
         selectedPayload = payload
         resolving = peer.service
         peer.service.delegate = self
@@ -146,7 +146,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
             _ = try? control(["command": "clear", "id": id])
         }
         resolving?.stop(); resolving = nil; selectedPayload = nil; busy = false
-        message = "Передача отменена."
+        message = "Transfer cancelled."
     }
 
     func retryDiscovery() {
@@ -165,15 +165,15 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
     }
     func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
         discoveryFailed = true
-        message = "Поиск недоступен. Разрешите VBridge доступ к локальной сети."
+        message = "Discovery is unavailable. Allow VBridge to access the local network."
     }
     func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
         discoveryFailed = true
-        message = "Устройство не удалось объявить в локальной сети. Проверьте разрешение доступа."
+        message = "Could not advertise this device on the local network. Check the access permission."
     }
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
         resolving = nil; selectedPayload = nil; busy = false
-        message = "Устройство недоступно. Убедитесь, что VBridge открыт на нём."
+        message = "Device unavailable. Make sure VBridge is open on it."
     }
     func netServiceDidResolveAddress(_ sender: NetService) {
         guard resolving === sender, let payload = selectedPayload else { return }
@@ -205,10 +205,10 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
         }
         busy = !["done", "error"].contains(status.state)
         if status.state == "confirm", !presentedIDs.contains(id), let code = status.code {
-            let text = "\(status.peer ?? "VBridge")\nПрофиль: \(status.profile_name ?? "SRTP")\n\nКод: \(code)\n\nСверьте код на обоих устройствах. Авторизация DION не передаётся."
+            let text = "\(status.peer ?? "VBridge")\nProfile: \(status.profile_name ?? "SRTP")\n\nCode: \(code)\n\nCompare the code on both devices. DION authorization is not transferred."
             if present(title: "VBridge Share", message: text, confirm: { [weak self] in
                 _ = try? self?.control(["command": "confirm", "id": id, "code": code, "accepted": true])
-                self?.message = "Ожидаем подтверждения на другом устройстве…"
+                self?.message = "Waiting for confirmation on the other device…"
             }, cancel: { [weak self] in self?.cancel() }) { presentedIDs.insert(id) }
         } else if status.state == "received", !receivedIDs.contains(id), let payload = status.payload {
             receivedIDs.insert(id)
@@ -226,8 +226,8 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
                 presentedIDs.remove(id)
             }
             let text = status.state == "done"
-                ? (status.direction == "receive" ? "SRTP-профиль сохранён. Подключение запускается вручную. Для DION войдите в аккаунт на этом устройстве." : "SRTP-профиль передан.")
-                : "Передача не завершена. Проверьте Wi-Fi и повторите попытку."
+                ? (status.direction == "receive" ? "SRTP profile saved. Connect manually. For DION, sign in on this device." : "SRTP profile sent.")
+                : "Transfer did not complete. Check Wi-Fi and try again."
             if present(title: "VBridge Share", message: text) {
                 message = text
                 _ = try? control(["command": "clear", "id": id])
@@ -246,8 +246,8 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
         guard !(top is UIAlertController), !top.isBeingDismissed else { return false }
         let controller = UIAlertController(title: title, message: message, preferredStyle: .alert)
         if let confirm {
-            controller.addAction(UIAlertAction(title: "Коды совпадают", style: .default) { _ in confirm() })
-            controller.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in cancel?() })
+            controller.addAction(UIAlertAction(title: "Codes match", style: .default) { _ in confirm() })
+            controller.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancel?() })
         } else { controller.addAction(UIAlertAction(title: "OK", style: .default)) }
         alert = controller
         top.present(controller, animated: true)
@@ -264,28 +264,28 @@ struct VBridgeShareView: View {
             List {
                 Section("VBridge Share · Wi-Fi") {
                     Text(share.message)
-                    Text("Оба устройства должны быть в одной локальной сети с открытым VBridge. Передаётся только профиль, без входа DION и VK.")
+                    Text("Both devices must be on the same local network with VBridge open. Only the profile is transferred, without DION or VK sign-in.")
                         .font(.caption).foregroundColor(.secondary)
-                    Text("При включённом VPN разрешите доступ к LAN.").font(.caption).foregroundColor(.secondary)
-                    Text("Это копия того же WireGuard-клиента. Не подключайте её одновременно на двух устройствах.")
+                    Text("Allow LAN access while the VPN is connected.").font(.caption).foregroundColor(.secondary)
+                    Text("This is a copy of the same WireGuard client. Do not connect it on two devices at the same time.")
                         .font(.caption).foregroundColor(.secondary)
-                    if let profile { Text("Профиль: \(profile.name)").font(.headline) }
-                    else { Text("Это устройство готово принимать SRTP-профили.") }
+                    if let profile { Text("Profile: \(profile.name)").font(.headline) }
+                    else { Text("This device is ready to receive SRTP profiles.") }
                 }
                 if profile != nil {
-                    Section("Устройства рядом") {
-                        if share.peers.isEmpty { HStack { ProgressView(); Text("Ищем устройства…") } }
+                    Section("Nearby devices") {
+                        if share.peers.isEmpty { HStack { ProgressView(); Text("Searching for devices…") } }
                         ForEach(share.peers) { peer in
                             Button(peer.name) { if let profile { share.send(profile, to: peer) } }.disabled(share.busy)
                         }
                     }
                 }
-                if share.busy { Button("Отменить передачу", role: .destructive) { share.cancel() } }
+                if share.busy { Button("Cancel transfer", role: .destructive) { share.cancel() } }
             }
             .navigationTitle("VBridge Share")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { if share.busy { share.cancel() }; dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Повторить поиск") { share.retryDiscovery() }.disabled(share.busy) }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { if share.busy { share.cancel() }; dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Search again") { share.retryDiscovery() }.disabled(share.busy) }
             }
         }
     }
