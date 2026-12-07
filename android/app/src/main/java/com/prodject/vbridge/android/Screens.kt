@@ -33,19 +33,21 @@ import java.util.Locale
 
 @Composable internal fun HomeScreen(state: VpnState, profile: ClientProfile?, onConnect: () -> Unit, onClients: () -> Unit, onAdd: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val display = LocalConnectorDisplay.current
+    val large = display.largePortrait
     val connected = state.phase == ConnectionPhase.CONNECTED
     val connecting = state.phase == ConnectionPhase.CONNECTING
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(connected) { while (connected) { now = System.currentTimeMillis(); delay(1000) } }
     val scroll = rememberScrollState()
     LaunchedEffect(connected) { scroll.scrollTo(0) }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = display.horizontalPadding).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(if (large) 24.dp else 16.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Brush.verticalGradient(
             if (connected) listOf(Color(0xFF49366C), Color(0xFF2C223F)) else listOf(Color(0xFF393055), Color(0xFF241C36))))
-            .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            .padding(if (large) 32.dp else 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (connected) Color(0xFFC8B2FF) else Color(0xFFBFB2D4)))
-                Text(if (connected) "СОЕДИНЕНИЕ ЗАЩИЩЕНО" else if (connecting) "УСТАНАВЛИВАЕМ СВЯЗЬ" else "ГОТОВ К ПОДКЛЮЧЕНИЮ", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFFDCCFF0))
+                Text(if (connected) "СОЕДИНЕНИЕ ЗАЩИЩЕНО" else if (connecting) "УСТАНАВЛИВАЕМ СВЯЗЬ" else "ГОТОВ К ПОДКЛЮЧЕНИЮ", fontSize = if (large) 13.sp else 10.sp, letterSpacing = 1.2.sp, color = Color(0xFFDCCFF0))
             }
             Spacer(Modifier.height(16.dp))
             val pulseScale = if (connecting) {
@@ -53,18 +55,18 @@ import java.util.Locale
                 val size by pulse.animateFloat(0.94f, 1.04f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
                 size
             } else 1f
-            Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(116.dp).scale(pulseScale).border(1.dp, Color(0xFF776B93), CircleShape))
-                Box(Modifier.size(100.dp).border(1.dp, Color(0xFF776B93), CircleShape))
-                FilledIconButton(onClick = onConnect, modifier = Modifier.size(84.dp), shape = CircleShape,
+            Box(Modifier.size(if (large) 176.dp else 120.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(if (large) 168.dp else 116.dp).scale(pulseScale).border(1.dp, Color(0xFF776B93), CircleShape))
+                Box(Modifier.size(if (large) 144.dp else 100.dp).border(1.dp, Color(0xFF776B93), CircleShape))
+                FilledIconButton(onClick = onConnect, modifier = Modifier.size(if (large) 120.dp else 84.dp), shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (connected) Color(0xFFC7AEFF) else Color(0xFFE4D5FF), contentColor = Color(0xFF432C70))) {
                     if (connecting) CircularProgressIndicator(color = Color(0xFF432C70), modifier = Modifier.size(42.dp), strokeWidth = 3.dp)
-                    else Icon(Icons.Rounded.PowerSettingsNew, if (connected) "Отключить VPN" else if (profile == null) "Добавить клиента" else "Подключить VPN", Modifier.size(48.dp))
+                    else Icon(Icons.Rounded.PowerSettingsNew, if (connected) "Отключить VPN" else if (profile == null) "Добавить клиента" else "Подключить VPN", Modifier.size(if (large) 64.dp else 48.dp))
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text(if (connected) "Подключено" else if (connecting) "Подключаемся…" else "Подключиться", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text(if (connecting) "Нажмите, чтобы отменить" else if (connected) duration(now - state.since) else "SRTP / CSQTT · защищённый туннель", color = Color(0xFFC6B6DD), fontSize = 12.sp, modifier = Modifier.padding(top = 7.dp))
+            Text(if (connected) "Подключено" else if (connecting) "Подключаемся…" else "Подключиться", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (large) 24.sp else 18.sp)
+            Text(if (connecting) "Нажмите, чтобы отменить" else if (connected) duration(now - state.since) else "SRTP / CSQTT · защищённый туннель", color = Color(0xFFC6B6DD), fontSize = if (large) 16.sp else 12.sp, modifier = Modifier.padding(top = 7.dp))
         }
         if (state.phase == ConnectionPhase.FAILED) Card(colors = CardDefaults.cardColors(containerColor = colors.errorContainer), shape = RoundedCornerShape(20.dp)) {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -77,7 +79,7 @@ import java.util.Locale
             TextButton(onClick = onClients) { Text(if (profile == null) "Добавить" else "Выбрать", fontSize = 12.sp) }
         }
         Surface(onClick = onClients, shape = RoundedCornerShape(22.dp), color = colors.surface) {
-            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(if (large) 24.dp else 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(colors.secondaryContainer), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Dns, null, tint = colors.onSecondaryContainer) }
                 Column(Modifier.weight(1f)) {
                     Text(profile?.name ?: "Добавьте первого клиента", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -101,10 +103,12 @@ import java.util.Locale
 }
 
 @Composable private fun StatCard(label: String, value: String, icon: ImageVector, modifier: Modifier) {
+    val large = LocalConnectorDisplay.current.largePortrait
     Surface(modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Text(value, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+            Text(value, fontSize = if (large) 30.sp else 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -118,10 +122,11 @@ import java.util.Locale
 @Composable internal fun ClientsScreen(profiles: List<ClientProfile>, selected: String, state: VpnState, onSelect: (String) -> Unit, onAdd: () -> Unit,
     onEdit: (ClientProfile) -> Unit, onDelete: (ClientProfile) -> Unit, onExport: (ClientProfile) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+    val display = LocalConnectorDisplay.current
+    Column(Modifier.fillMaxSize().padding(horizontal = display.horizontalPadding)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Клиенты", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("Сохранённые конфигурации SRTP / CSQTT", fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp)) }
-            FilledIconButton(onClick = onAdd) { Icon(Icons.Rounded.Add, "Добавить клиента") }
+            FilledIconButton(onClick = onAdd, modifier = Modifier.size(if (display.largePortrait) 56.dp else 48.dp)) { Icon(Icons.Rounded.Add, "Добавить клиента") }
         }
         if (profiles.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -160,7 +165,8 @@ import java.util.Locale
 @Composable internal fun LogsScreen(logs: List<LogEntry>, onClear: () -> Unit, onExport: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+    val display = LocalConnectorDisplay.current
+    Column(Modifier.fillMaxSize().padding(horizontal = display.horizontalPadding)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Журнал подключений", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp); Text("События текущего сеанса приложения", fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
             IconButton(onClick = onExport, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.IosShare, "Экспорт журнала") }

@@ -197,50 +197,56 @@ class MainActivity : ComponentActivity() {
             }
         }
         MaterialTheme(colorScheme = colors, typography = Typography()) {
-            Scaffold(containerColor = colors.background, snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
-                NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
-                    listOf("Подключение" to Icons.Rounded.PowerSettingsNew, "Клиенты" to Icons.Rounded.Dns, "Журнал" to Icons.AutoMirrored.Rounded.Notes)
-                        .forEachIndexed { index, item -> NavigationBarItem(selected = tab == index, onClick = { tab = index },
-                            icon = { Icon(item.second, item.first) }, label = { Text(item.first, fontSize = 11.sp) }) }
-                }
-            }) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.vbridge_logo), null, Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
-                        Column(Modifier.padding(start = 11.dp).weight(1f)) {
-                            Text("VBridge", fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-                            Text("C O N N E C T O R", fontSize = 9.sp, color = colors.onSurfaceVariant)
-                        }
-                        IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Настройки") }
+            PortraitDisplay {
+                val display = LocalConnectorDisplay.current
+                Scaffold(containerColor = colors.background, contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
+                    NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp,
+                        modifier = Modifier.heightIn(min = if (display.largePortrait) 88.dp else 80.dp)) {
+                        listOf("Подключение" to Icons.Rounded.PowerSettingsNew, "Клиенты" to Icons.Rounded.Dns, "Журнал" to Icons.AutoMirrored.Rounded.Notes)
+                            .forEachIndexed { index, item -> NavigationBarItem(selected = tab == index, onClick = { tab = index },
+                                icon = { Icon(item.second, item.first, Modifier.size(if (display.largePortrait) 28.dp else 24.dp)) },
+                                label = { Text(item.first, fontSize = if (display.largePortrait) 13.sp else 11.sp, maxLines = 1) }) }
                     }
-                    when (tab) {
-                        0 -> HomeScreen(state, current, onConnect = { if (busy) stop() else current?.let { connect(it.id) } ?: run { importing = true } },
-                            onClients = { if (profiles.isEmpty()) importing = true else tab = 1 }, onAdd = { importing = true })
-                        1 -> ClientsScreen(profiles, selected, state, onSelect = { id -> store.select(id); reload() }, onAdd = { importing = true },
-                            onEdit = { p -> if (state.clientId == p.id && busy) notify("Сначала отключите этого клиента") else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { delete = it },
-                            onExport = { p -> exported = p.config; export.launch("vbridge-client.json") })
-                        else -> LogsScreen(logs, onClear = ConnectorState::clearLogs, onExport = {
-                            val snapshot = logs.toList()
-                            scope.launch {
-                                try {
-                                    val file = withContext(Dispatchers.IO) {
-                                        val directory = File(cacheDir, "logs").apply { check(mkdirs() || isDirectory) }
-                                        File(directory, "vbridge-${BuildConfig.VERSION_NAME}-${System.currentTimeMillis()}-logs.txt").apply {
-                                            writeText(buildString {
-                                                appendLine("VBridge Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                                                appendLine("Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT}; ${Build.MANUFACTURER} ${Build.MODEL}")
-                                                appendLine("Timezone: ${java.util.TimeZone.getDefault().id}")
-                                                snapshot.forEach { appendLine("[${SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT).format(Date(it.time))}] ${it.message}") }
-                                            })
-                                        }
-                                    }
-                                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", file)
-                                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
-                                        .apply { clipData = ClipData.newRawUri("VBridge logs", uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                                    startActivity(Intent.createChooser(share, "Экспорт журнала VBridge"))
-                                } catch (e: Exception) { if (e is CancellationException) throw e; notify("Не удалось экспортировать журнал") }
+                }) { padding ->
+                    Column(Modifier.fillMaxSize().padding(padding)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = display.horizontalPadding, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Image(painterResource(R.drawable.vbridge_logo), null, Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
+                            Column(Modifier.padding(start = 11.dp).weight(1f)) {
+                                Text("VBridge", fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+                                Text("C O N N E C T O R", fontSize = 9.sp, color = colors.onSurfaceVariant)
                             }
-                        })
+                            IconButton(onClick = { settings = true }, modifier = Modifier.size(if (display.largePortrait) 64.dp else 48.dp)) { Icon(Icons.Rounded.Tune, "Настройки") }
+                        }
+                        when (tab) {
+                            0 -> HomeScreen(state, current, onConnect = { if (busy) stop() else current?.let { connect(it.id) } ?: run { importing = true } },
+                                onClients = { if (profiles.isEmpty()) importing = true else tab = 1 }, onAdd = { importing = true })
+                            1 -> ClientsScreen(profiles, selected, state, onSelect = { id -> store.select(id); reload() }, onAdd = { importing = true },
+                                onEdit = { p -> if (state.clientId == p.id && busy) notify("Сначала отключите этого клиента") else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { delete = it },
+                                onExport = { p -> exported = p.config; export.launch("vbridge-client.json") })
+                            else -> LogsScreen(logs, onClear = ConnectorState::clearLogs, onExport = {
+                                val snapshot = logs.toList()
+                                scope.launch {
+                                    try {
+                                        val file = withContext(Dispatchers.IO) {
+                                            val directory = File(cacheDir, "logs").apply { check(mkdirs() || isDirectory) }
+                                            File(directory, "vbridge-${BuildConfig.VERSION_NAME}-${System.currentTimeMillis()}-logs.txt").apply {
+                                                writeText(buildString {
+                                                    appendLine("VBridge Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                                                    appendLine("Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT}; ${Build.MANUFACTURER} ${Build.MODEL}")
+                                                    appendLine("Timezone: ${java.util.TimeZone.getDefault().id}")
+                                                    snapshot.forEach { appendLine("[${SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT).format(Date(it.time))}] ${it.message}") }
+                                                })
+                                            }
+                                        }
+                                        val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", file)
+                                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                                            .apply { clipData = ClipData.newRawUri("VBridge logs", uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                                        startActivity(Intent.createChooser(share, "Экспорт журнала VBridge"))
+                                    } catch (e: Exception) { if (e is CancellationException) throw e; notify("Не удалось экспортировать журнал") }
+                                }
+                            })
+                        }
                     }
                 }
             }
