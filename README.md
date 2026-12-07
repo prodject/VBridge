@@ -118,7 +118,9 @@ signed Android APK and attaches it to the common pre-release. The signing identi
 
 ## 📸 Screenshot
 
-![Main Screen](screen.png)
+| iPhone | Android |
+| :---: | :---: |
+| <img src="screen.png" alt="VBridge on iPhone" height="500"> | <img src="screen_android.png" alt="VBridge on Android" height="500"> |
 
 ## 🚀 Installation & Build
 
