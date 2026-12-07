@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import SwiftUI
+import Combine
 import UIKit
 import Network
 import WireGuardKit
