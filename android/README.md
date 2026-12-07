@@ -13,7 +13,13 @@ or PolyForm-licensed Android source is copied into this application.
   split-screen reduces space.
 - SRTP `vkturnproxy://import?data=...` and `vbridge://...` links, encrypted
   CSQTT links, QR scanning, JSON file import/export and manual entry.
-- Saved clients, rename/edit/delete, 3–100 requested streams.
+- Saved clients, rename/edit/delete, 1–100 SRTP streams and 3–100 CSQTT streams.
+- VBridge Share discovers foreground iPhone, Mac and Android clients on the
+  same local network. Select an SRTP client and tap the Wi-Fi share icon;
+  compare the six-digit code on both devices before accepting. Only the SRTP
+  profile is transferred over TLS 1.3, never DION/VK authorization. Received
+  profiles get a new local ID and never auto-connect. Copies share the same
+  WireGuard identity, so use that client on only one device at a time.
 - Android `VpnService`, foreground notification with disconnect action, session
   traffic totals, active streams, local diagnostics and network-change recovery.
   The persistent VPN notification offers disconnect and reconnect actions.

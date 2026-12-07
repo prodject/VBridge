@@ -13,6 +13,7 @@ struct SRTPManagementView: View {
     @State private var alertMessage = ""
     @State private var showAlert = false
     @State private var shareItems: [Any] = []
+    @State private var nearbyProfile: VBridgeShareProfile?
     @AppStorage("deploy.srtp.shareVKLinks") private var shareVKLinks = ""
 
     var body: some View {
@@ -45,6 +46,7 @@ struct SRTPManagementView: View {
                             HStack {
                                 Button("Copy Profile") { copyProfile(client) }.buttonStyle(.bordered)
                                 Button("Quick Link") { shareQuickLink(client) }.buttonStyle(.bordered)
+                                Button("Swap Link") { shareNearby(client) }.buttonStyle(.bordered)
                                 Button("Export") { exportProfile(client) }.buttonStyle(.bordered)
                                 Button("Delete", role: .destructive) { delete(client) }.buttonStyle(.bordered)
                             }
@@ -72,6 +74,9 @@ struct SRTPManagementView: View {
         }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } })) {
             if !shareItems.isEmpty { ServerManagementActivityView(items: shareItems) }
+        }
+        .sheet(isPresented: Binding(get: { nearbyProfile != nil }, set: { if !$0 { nearbyProfile = nil } })) {
+            VBridgeShareView(profile: nearbyProfile)
         }
         .alert(alertTitle, isPresented: $showAlert) { Button("OK", role: .cancel) {} } message: { Text(alertMessage) }
     }
@@ -140,6 +145,17 @@ struct SRTPManagementView: View {
             try text.write(to: url, atomically: true, encoding: .utf8)
             shareItems = [url]
         } catch { fail("Export Failed", error) }
+    }
+
+    private func shareNearby(_ client: SRTPAdminClientInfo) {
+        guard let target else { return }
+        do {
+            let host = target.host.contains(":") && !target.host.hasPrefix("[") ? "[\(target.host)]" : target.host
+            nearbyProfile = try VBridgeShareProfile(VPNProfile(
+                name: client.label.isEmpty ? "SRTP \(client.address)" : client.label,
+                transportMode: .srtp, vkLink: shareVKLinks,
+                peerAddr: "\(host):\(target.dtlsPort)", wgQuickConfig: client.config))
+        } catch { fail("Share Failed", error) }
     }
 
     private func fail(_ title: String, _ error: Error) {

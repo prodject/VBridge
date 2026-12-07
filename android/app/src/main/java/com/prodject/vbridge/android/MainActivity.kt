@@ -66,6 +66,7 @@ import kotlinx.coroutines.Job
 
 class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<String?>(null)
+    private val nearby by lazy { NearbyShare(this) }
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(portraitDisplayContext(newBase))
     }
@@ -76,6 +77,9 @@ class MainActivity : ComponentActivity() {
         setContent { ConnectorApp() }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); incoming.value = intent.dataString }
+    override fun onStart() { super.onStart(); nearby.start() }
+    override fun onStop() { nearby.stop(); super.onStop() }
+    override fun onDestroy() { nearby.close(); super.onDestroy() }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun ConnectorApp() {
@@ -85,6 +89,10 @@ class MainActivity : ComponentActivity() {
         var theme by remember { mutableStateOf(store.theme()) }
         var loadError by remember { mutableStateOf<String?>(null) }
         fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId() }.onFailure { loadError = "Не удалось открыть хранилище клиентов" } }
+        DisposableEffect(Unit) {
+            nearby.importProfile = { config -> store.save(config); reload() }
+            onDispose { nearby.importProfile = null }
+        }
         LaunchedEffect(Unit) { reload() }
         val state by ConnectorState.state.collectAsStateWithLifecycle()
         val logs by ConnectorState.logs.collectAsStateWithLifecycle()
@@ -103,6 +111,7 @@ class MainActivity : ComponentActivity() {
         var dionClearing by remember { mutableStateOf(false) }
         var hasDion by remember { mutableStateOf(runCatching { store.dion().isNotBlank() }.getOrDefault(false)) }
         var about by remember { mutableStateOf(false) }
+        var showNearby by remember { mutableStateOf(false) }
         var hasAccount by remember { mutableStateOf(runCatching { store.cookie().isNotBlank() }.getOrDefault(false)) }
         var pendingConnect by remember { mutableStateOf<String?>(null) }
         var exported by remember { mutableStateOf<String?>(null) }
@@ -220,6 +229,7 @@ class MainActivity : ComponentActivity() {
                                 Text("VBridge", fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
                                 Text("C O N N E C T O R", fontSize = 9.sp, color = colors.onSurfaceVariant)
                             }
+                            IconButton(onClick = { showNearby = true }, modifier = Modifier.size(if (display.largePortrait) 64.dp else 48.dp)) { Icon(Icons.Rounded.Wifi, "VBridge Share") }
                             IconButton(onClick = { settings = true }, modifier = Modifier.size(if (display.largePortrait) 64.dp else 48.dp)) { Icon(Icons.Rounded.Tune, "Настройки") }
                         }
                         when (tab) {
@@ -362,6 +372,8 @@ class MainActivity : ComponentActivity() {
                 store.setDion(record); hasDion = true; dionLogin = false; notify("Аккаунт DION сохранён")
             })
             if (login) VkLogin(onDismiss = { login = false }, onComplete = { cookie -> store.setCookie(cookie); hasAccount = true; login = false; notify("Аккаунт VK сохранён") })
+            if (showNearby) NearbyShareView(nearby, current?.takeIf { it.mode == "SRTP" }) { nearby.clear(); showNearby = false }
+            NearbyShareAlerts(nearby)
         }
     }
 }

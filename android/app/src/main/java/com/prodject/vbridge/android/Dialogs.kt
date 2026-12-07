@@ -84,7 +84,9 @@ import org.json.JSONObject
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Параллельные потоки", fontSize = 14.sp); Text(workers.toInt().toString(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
-            Slider(value = workers, onValueChange = { workers = it.toInt().toFloat() }, valueRange = 3f..100f, steps = 96)
+            val minimumWorkers = if (mode == "srtp") 1f else 3f
+            Slider(value = workers.coerceIn(minimumWorkers, 100f), onValueChange = { workers = it.toInt().toFloat() },
+                valueRange = minimumWorkers..100f, steps = if (mode == "srtp") 98 else 96)
             Text("Сервер может уменьшить число потоков. Дополнительные потоки требуют свободной TURN-квоты и не всегда повышают скорость.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = {
                 val result = JSONObject().put("name", name).put("host", host).put("port", port.toIntOrNull() ?: 0).put("password", password).put("workers", workers.toInt())

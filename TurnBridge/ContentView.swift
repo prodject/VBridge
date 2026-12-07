@@ -428,6 +428,7 @@ struct ContentView: View {
     @StateObject private var store = ProfileStore()
 
     @State private var showImportModal = false
+    @State private var showNearbyShare = false
     @State private var showConnectionQRScanner = false
     @State private var showFileImporter = false
     @State private var showingAlert = false
@@ -609,6 +610,9 @@ struct ContentView: View {
                 )
                 .ignoresSafeArea()
             }
+            .sheet(isPresented: $showNearbyShare) {
+                VBridgeShareView(profile: store.selectedProfile.flatMap { try? VBridgeShareProfile($0) })
+            }
             .onOpenURL { url in
                 if handleDeploySettingsURL(url) {
                     return
@@ -624,6 +628,7 @@ struct ContentView: View {
             }
             .onAppear(perform: checkInitialStatus)
             .onAppear {
+                VBridgeShare.shared.start { profile in store.addProfile(profile) }
                 Task { await checkWDTTServerUpdatePrompt() }
                 if !didCheckForUpdates {
                     didCheckForUpdates = true
@@ -636,11 +641,13 @@ struct ContentView: View {
             }
             .onChange(of: scenePhase) { newPhase in
                 if newPhase == .active {
+                    VBridgeShare.shared.start { profile in store.addProfile(profile) }
                     refreshVBridgeStatus()
                     Task { await checkWDTTServerUpdatePrompt() }
                     scheduleSceneActivationRecoveryRefreshes()
                     schedulePendingShortcutActionConsumption()
                 } else {
+                    if newPhase == .background { VBridgeShare.shared.stop() }
                     sceneActivationRefreshTask?.cancel()
                     sceneActivationRefreshTask = nil
                 }
@@ -813,6 +820,11 @@ struct ContentView: View {
                         .stroke(cardBorderColor, lineWidth: 1)
                 )
                 .padding(.horizontal, 20)
+        } else {
+            Button { showNearbyShare = true } label: {
+                Label("Принять SRTP-профиль", systemImage: "antenna.radiowaves.left.and.right")
+            }
+            .padding(.horizontal, 20)
         }
     }
 
@@ -982,6 +994,8 @@ struct ContentView: View {
                     }
                 }
             }
+            Divider()
+            Button { showNearbyShare = true } label: { Label("VBridge Share", systemImage: "antenna.radiowaves.left.and.right") }
         } label: {
             HStack {
                 Text(store.selectedProfile?.name ?? "Select Profile")

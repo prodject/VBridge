@@ -207,7 +207,14 @@ func (p *profile) validate() error {
 	if p.Workers == 0 {
 		p.Workers = 20
 	}
-	if p.Workers < 3 || p.Workers > 100 {
+	minimum := 3
+	if p.Mode == "srtp" {
+		minimum = 1
+	}
+	if p.Workers < minimum || p.Workers > 100 {
+		if minimum == 1 {
+			return errors.New("Количество потоков: от 1 до 100")
+		}
 		return errors.New("Количество потоков: от 3 до 100")
 	}
 	return nil

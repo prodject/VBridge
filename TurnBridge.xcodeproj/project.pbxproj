@@ -135,6 +135,16 @@
 			);
 			target = B1A1C0012F00000000000006 /* VBridgeWidgetExtension */;
 		};
+		C4A5E0012F00000000000001 /* Share plist exception */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (ShareInfo.plist,);
+			target = A7EBA62B2F606924003CA7F3;
+		};
+		C4A5E0012F00000000000002 /* Share plist exception */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (ShareInfo.plist,);
+			target = B3A000012F00000000000008;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -142,6 +152,8 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				A706130E2F7F259C0090BDC7 /* Exceptions for "VBridge" folder in "network-extension" target */,
+				C4A5E0012F00000000000001 /* Share plist exception */,
+				C4A5E0012F00000000000002 /* Share plist exception */,
 				B1A1C0012F0000000000000E /* Exceptions for "VBridge" folder in "VBridgeWidgetExtension" target */,
 			);
 			path = TurnBridge;
@@ -638,6 +650,7 @@
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = TurnBridge/ShareInfo.plist;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = VBridge;
 				INFOPLIST_KEY_CFBundleDocumentTypes = (
@@ -704,6 +717,7 @@
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = TurnBridge/ShareInfo.plist;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = VBridge;
 				INFOPLIST_KEY_CFBundleDocumentTypes = (
@@ -770,6 +784,7 @@
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = TurnBridge/ShareInfo.plist;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = VBridge;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
@@ -819,6 +834,7 @@
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = TurnBridge/ShareInfo.plist;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = VBridge;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;

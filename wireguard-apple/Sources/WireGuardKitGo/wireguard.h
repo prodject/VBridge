@@ -24,6 +24,7 @@ extern const char *wgVersion();
 
 extern int32_t VBridgeWGStartVKBootstrap(const char *jsonConfig);
 extern char *VBridgeWGGetStats(int32_t tunnelHandle);
+extern char *VBridgeShareControl(const char *request);
 extern int32_t VBridgeWGWaitBootstrapReady(int32_t handle, int32_t timeoutMs);
 extern char *VBridgeWGGetBootstrapError(int32_t handle);
 typedef int32_t(*vbridge_dion_save_fn_t)(const char *json);
