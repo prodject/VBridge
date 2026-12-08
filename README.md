@@ -104,6 +104,10 @@ interface for importing and connecting CSQTT clients. It shares the Go
 protocol engine with the Apple app. GitHub Actions also builds an installable
 signed Android APK and attaches it to the common pre-release. The signing identity is preserved across builds, so updates retain existing app data.
 
+## Windows Connector
+
+[LetsTune](https://github.com/Memosik/LetsTune) is an independent Windows 10/11 client for CSQTT 2.5 and SRTP connections through DION TURN relays. It supports multiple connection profiles, importing `vbridge://` and `csqtt://` links or SRTP configuration files, and persistent DION sign-in. A built-in server management panel provides SSH-based deployment, service status checks, and client creation and removal. Light and dark themes, system tray controls, Windows startup integration, and automatic update checks make it convenient for everyday desktop use.
+
 ## ✨ Features
 
 * **Custom Routing:** Route your traffic through specific TURN protocols and WG endpoints.
@@ -418,3 +422,4 @@ This project was made possible thanks to the work of the open-source community. 
 * [proxy-turn-vk-android](https://github.com/amurcanov/proxy-turn-vk-android) — Licensed under the GPL-3.0.
 * [proxy-turn-vk-android-server-fix](https://github.com/michaillepichow/proxy-turn-vk-android-server-fix) — Licensed under the GPL-3.0.
 * [WDTT-Plus](https://github.com/Ivan4537/WDTT-Plus) — Source reference for the migrated WDTT server-management model, admin flows, and client transfer/share compatibility.
+* [LetsTune](https://github.com/Memosik/LetsTune) — Independent Windows connector for CSQTT and SRTP through DION, with profile import and server management; licensed under GPL-3.0.
