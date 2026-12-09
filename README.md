@@ -127,11 +127,7 @@ The native Mac application lives in [`osx/`](osx/README.md), independently of th
 ## 📸 Screenshot
 
 <p align="center">
-  <img src="screen.png" alt="VBridge on iPhone" height="500">
-  <img src="screen_android.png" alt="VBridge on Android" height="500">
-</p>
-<p align="center">
-  <img src="screen_mac.png" alt="VBridge on macOS" width="900">
+  <img src="multi-screen.png" alt="VBridge on iPhone, Android and macOS" width="1200">
 </p>
 
 ## 🚀 Installation & Build
