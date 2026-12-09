@@ -10,6 +10,12 @@ Install `VBridge.app` from the macOS DMG and run **VBridge Helper.pkg** once, ap
 
 **VBridge Share** sends SRTP profiles to iPhone, Android and Mac clients on the same local network. Both devices must compare and approve the displayed code. DION/VK account sessions are never transferred. A copied WireGuard identity must not be connected on two devices at once.
 
+## Updates
+
+**Settings → Autoupdate** checks GitHub at launch and every six hours and offers new Mac releases. Updates require an explicit **Download & Install** confirmation. The updater verifies the release asset's size and published SHA-256, mounts the DMG read-only, checks the app identity/version/code signature, and restarts the app using an unprivileged installer. A previous app bundle is retained as `.VBridge.previous.app` beside the installed app for rollback. Apps running from a read-only DMG must first be moved to a writable installation folder. After an update, VBridge offers the bundled helper installer separately; macOS administrator approval remains required.
+
+The connection dashboard fits the available window size without scrolling. Its measured content scales proportionally when the window shrinks; the profile list and activity log retain scrolling for longer content.
+
 ## Source boundaries
 
 - `Sources/VBridgeMac/`: the native Mac interface, application lifecycle, Keychain storage, WebKit authorization and connection state machine.

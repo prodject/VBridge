@@ -16,6 +16,7 @@ done
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "$ROOT/osx/.build/binaries/VBridgeMac-arm64" "$ROOT/osx/.build/binaries/VBridgeMac-x86_64" -output "$APP/Contents/MacOS/VBridgeMac"
 cp "$ROOT/osx/Resources/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/osx/Resources/update-app.sh" "$APP/Contents/Resources/update-app.sh"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION:?}" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_BUILD:?}" "$APP/Contents/Info.plist"
 # Use the existing brand artwork; create a proper native Mac icon from it.

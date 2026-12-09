@@ -17,6 +17,7 @@ struct MacRootView: View {
     @State private var importing = false
     @State private var editing: VPNProfile?
     @State private var sharing = false
+    @State private var connectionHeight: CGFloat = 760
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         NavigationSplitView {
@@ -66,7 +67,24 @@ struct MacRootView: View {
         } message: { Text(store.error ?? engine.error ?? "") }
     }
     private var connection: some View {
-        ScrollView {
+        GeometryReader { geometry in
+            let width = max(700, min(850, geometry.size.width))
+            let scale = min(1, min(geometry.size.width / width, max(1, geometry.size.height - 2) / max(1, connectionHeight)))
+            connectionContent
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(GeometryReader { content in
+                    Color.clear.preference(key: ConnectionHeightKey.self, value: content.size.height)
+                })
+                .scaleEffect(scale)
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center)
+        }
+        .onPreferenceChange(ConnectionHeightKey.self) { height in
+            if height > 0 && abs(height - connectionHeight) > 0.5 { connectionHeight = height }
+        }
+    }
+    private var connectionContent: some View {
+        Group {
             VStack(alignment: .leading, spacing: 28) {
                 title("Your private connection", subtitle: "A quieter way to stay connected.")
                 if !engine.helperAvailable { helperNotice }
@@ -228,4 +246,9 @@ struct MacImportView: View {
             text = try String(contentsOf: url, encoding: .utf8)
         } catch { self.error = error.localizedDescription }
     }
+}
+
+private struct ConnectionHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 760
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

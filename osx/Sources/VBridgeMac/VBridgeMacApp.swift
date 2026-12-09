@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor final class MacWorkspace: ObservableObject {
     let store = MacStore()
     let engine = MacEngine()
+    let updates = MacUpdates()
     static let shared = MacWorkspace()
 }
 
@@ -14,10 +15,25 @@ import SwiftUI
         NSApp.setActivationPolicy(hideDock ? .accessory : .regular)
         if !hideDock { NSApp.activate(ignoringOtherApps: true) }
         MacWorkspace.shared.engine.startMonitoring()
+        MacWorkspace.shared.updates.start()
+        if CommandLine.arguments.contains("--vbridge-updated") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let prompt = NSAlert()
+                prompt.messageText = "VBridge was updated."
+                prompt.informativeText = "Would you like to install the updated VPN helper too? macOS will request administrator approval. Installing it may disconnect the current VPN session."
+                prompt.addButton(withTitle: "Update Helper")
+                prompt.addButton(withTitle: "Later")
+                if prompt.runModal() == .alertFirstButtonReturn { MacWorkspace.shared.engine.installHelper() }
+            }
+        }
         VBridgeShare.shared.start { profile in try MacWorkspace.shared.store.save(profile) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if MacWorkspace.shared.updates.isInstalling {
+            VBridgeShare.shared.stop()
+            return .terminateNow
+        }
         guard MacWorkspace.shared.engine.active else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit VBridge?"
@@ -52,7 +68,7 @@ import SwiftUI
     var body: some Scene {
         Window("VBridge", id: "main") {
             MacRootView(store: workspace.store, engine: workspace.engine)
-                .frame(minWidth: 940, minHeight: 650)
+                .frame(minWidth: 780, minHeight: 520)
                 .onOpenURL { url in
                     do {
                         if url.isFileURL {
@@ -71,7 +87,7 @@ import SwiftUI
                 Button("Import Profile…") { NotificationCenter.default.post(name: .macImportProfile, object: nil) }.keyboardShortcut("o")
             }
         }
-        Settings { MacSettingsView(engine: workspace.engine).frame(width: 570, height: 560) }
+        Settings { MacSettingsView(engine: workspace.engine, updates: workspace.updates).frame(width: 570, height: 560) }
         MenuBarExtra {
             MacTrayView(store: workspace.store, engine: workspace.engine)
         } label: {

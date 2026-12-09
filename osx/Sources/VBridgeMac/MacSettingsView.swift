@@ -4,6 +4,8 @@ import WebKit
 
 struct MacSettingsView: View {
     @ObservedObject var engine: MacEngine
+    @ObservedObject var updates: MacUpdates
+    @AppStorage(MacUpdates.preferenceKey) private var autoupdate = true
     @AppStorage("mac.hideDock") private var hideDock = false
     @AppStorage("mac.appearance") private var appearance = "system"
     @State private var dion = false
@@ -21,6 +23,17 @@ struct MacSettingsView: View {
                     .onChange(of: hideDock) { _, hidden in NSApp.setActivationPolicy(hidden ? .accessory : .regular) }
                 Text("VBridge stays in the menu bar. Connect, disconnect and reconnect without opening a window. Closing the window keeps the app running.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Updates") {
+                Toggle("Autoupdate", isOn: $autoupdate).toggleStyle(.switch)
+                    .onChange(of: autoupdate) { _, enabled in
+                        if enabled { Task { await updates.check(manual: false) } }
+                    }
+                Text("Check at launch and periodically, then ask before downloading and installing a new version.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(updates.checking ? "Checking…" : "Check for Updates…") { Task { await updates.check(manual: true) } }
+                    .disabled(updates.checking || updates.downloading || updates.isInstalling)
+                Text(updates.status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Section("Accounts") {
                 HStack {
