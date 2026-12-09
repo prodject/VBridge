@@ -1071,7 +1071,18 @@ struct GlobalSettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(BypassTunnelPreference.key, store: BypassTunnelPreference.defaults) private var bypassVPNTunnel = false
     @State private var changingBypass = false
+    @State private var confirmBypass = false
     @State private var bypassError: String?
+
+    private func applyBypass(_ enabled: Bool) {
+        guard !changingBypass else { return }
+        changingBypass = true
+        Task { @MainActor in
+            defer { changingBypass = false }
+            do { try await BypassTunnelControl.setEnabled(enabled) }
+            catch { bypassError = error.localizedDescription }
+        }
+    }
 
     @AppStorage("excludeAPNs") private var excludeAPNs = false
     @AppStorage("excludeCellularServices") private var excludeCellularServices = false
@@ -1111,12 +1122,8 @@ struct GlobalSettingsView: View {
                 Toggle(isOn: Binding(
                     get: { bypassVPNTunnel },
                     set: { enabled in
-                        changingBypass = true
-                        Task { @MainActor in
-                            defer { changingBypass = false }
-                            do { try await BypassTunnelControl.setEnabled(enabled) }
-                            catch { bypassError = error.localizedDescription }
-                        }
+                        if enabled { confirmBypass = true }
+                        else { applyBypass(false) }
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1128,6 +1135,12 @@ struct GlobalSettingsView: View {
                 }
                 .disabled(changingBypass)
                 .tint(.orange)
+                .confirmationDialog("Do you want to disable VPN tunneling?", isPresented: $confirmBypass, titleVisibility: .visible) {
+                    Button("Confirm", role: .destructive) { applyBypass(true) }
+                    Button("Cancel", role: .cancel) { }
+                } message: {
+                    Text("All traffic will be sent directly, bypassing the VPN tunnel. The VPN session will remain running.")
+                }
                 .alert("Routing change failed", isPresented: Binding(
                     get: { bypassError != nil }, set: { if !$0 { bypassError = nil } }
                 )) {
