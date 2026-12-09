@@ -104,6 +104,10 @@ interface for importing and connecting CSQTT clients. It shares the Go
 protocol engine with the Apple app. GitHub Actions also builds an installable
 signed Android APK and attaches it to the common pre-release. The signing identity is preserved across builds, so updates retain existing app data.
 
+## macOS Connector
+
+The native Mac application lives in [`osx/`](osx/README.md), independently of the iOS project. It uses SwiftUI and AppKit with Liquid Glass controls, desktop profile management, connection statistics, DION/VK authorization and local SRTP profile sharing. Its own macOS engine controls the privileged VPN helper while reusing the common protocol libraries and server resources. Enable **Settings → Hide from Dock** to keep VBridge in the menu bar, with quick Connect, Disconnect and Reconnect actions. GitHub Actions builds a universal macOS DMG separately from iOS and Android.
+
 ## Windows Connector
 
 [LetsTune](https://github.com/Memosik/LetsTune) is an independent Windows 10/11 client for CSQTT 2.5 and SRTP connections through DION TURN relays. It supports multiple connection profiles, importing `vbridge://` and `csqtt://` links or SRTP configuration files, and persistent DION sign-in. A built-in server management panel provides SSH-based deployment, service status checks, and client creation and removal. Light and dark themes, system tray controls, Windows startup integration, and automatic update checks make it convenient for everyday desktop use.
