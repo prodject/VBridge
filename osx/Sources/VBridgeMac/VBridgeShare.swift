@@ -128,7 +128,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
         _ = try? control(["command": "stop"])
         peers = []; busy = false
         presentedIDs.removeAll(); receivedIDs.removeAll()
-        if let alert, alert.window.sheetParent != nil { NSApp.endSheet(alert.window, returnCode: .cancel) }; alert = nil
+        if let alert, alert.window.sheetParent != nil { NSApp.endSheet(alert.window, returnCode: NSApplication.ModalResponse.cancel.rawValue) }; alert = nil
     }
 
     func send(_ profile: VBridgeShareProfile, to peer: VBridgeSharePeer) {
@@ -221,7 +221,7 @@ final class VBridgeShare: NSObject, ObservableObject, NetServiceBrowserDelegate,
             } catch { _ = try? control(["command": "complete", "id": id, "accepted": false]) }
         } else if ["done", "error"].contains(status.state) {
             if presentedIDs.contains(id), let alert, alert.window.sheetParent != nil {
-                NSApp.endSheet(alert.window, returnCode: .cancel)
+                NSApp.endSheet(alert.window, returnCode: NSApplication.ModalResponse.cancel.rawValue)
                 self.alert = nil
                 presentedIDs.remove(id)
             }
