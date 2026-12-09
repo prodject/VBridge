@@ -61,7 +61,7 @@ struct MacHelperClient {
         do {
             let state = try await helper.request("tunnel/status")
             helperAvailable = true
-            if !busy {
+            if !busy && state["status"] as? String != "busy" {
                 phase = state["status"] as? String == "started" ? .connected : .disconnected
                 if phase == .disconnected { activeProfileID = nil }
                 else if activeProfileID == nil {

@@ -282,7 +282,13 @@ func (s *helperServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
+	// Startup holds mu while TURN/DTLS/WireGuard bootstrap runs. A health
+	// probe must remain responsive or the app mistakes a busy helper for
+	// a missing installation.
+	if !s.mu.TryLock() {
+		writeJSON(w, map[string]string{"status": "busy"})
+		return
+	}
 	defer s.mu.Unlock()
 	if s.active == nil {
 		writeJSON(w, map[string]string{"status": "stopped"})
@@ -795,7 +801,10 @@ func applyRoutes(interfaceName, turnServerIP, defaultGateway string) error {
 	if routes == nil {
 		return errors.New("no owned network session")
 	}
-	if err := routes.Pin("udp4", net.JoinHostPort(turnServerIP, "3478")); err != nil {
+	// TURNServerIP may contain a relay hostname (notably for DION).
+	// Resolve through the existing pre-dial hook before route activation;
+	// keep Manager.Pin strict about accepting numeric addresses only.
+	if err := proxy.BeforeDialUDP(net.JoinHostPort(turnServerIP, "3478")); err != nil {
 		return err
 	}
 	return routes.Activate(interfaceName)
