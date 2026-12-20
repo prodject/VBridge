@@ -4,7 +4,7 @@ struct ServerAdminView: View {
     var body: some View {
         List {
             Section {
-                NavigationLink(destination: DeployView()) {
+                NavigationLink(destination: ServerCatalogManagementView()) {
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Management")
@@ -44,7 +44,7 @@ private struct MultiLinkAdminView: View {
     var body: some View {
         List {
             Section {
-                Text("Multi-links are not published yet. You can save a draft now; server and client selection will be available when publishing is connected.")
+                Text("Multi-links are not published yet. You can save a draft now; choose servers and clients before publishing becomes available.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
@@ -70,6 +70,8 @@ private struct MultiLinkAdminView: View {
                                 Spacer()
                                 Text("Draft").font(.caption).foregroundStyle(.secondary)
                             }
+                            Text("\(draft.clients.count) selected clients")
+                                .font(.caption).foregroundStyle(.secondary)
                             Text(draft.lifetime.title)
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(draft.updatedAt, style: .date)
@@ -93,14 +95,24 @@ private struct MultiLinkAdminView: View {
         }
         .sheet(item: $editingDraft) { draft in
             NavigationStack {
-                MultiLinkDraftEditor(draft: draft) { updated in
-                    var next = drafts
+                MultiLinkDraftEditor(draft: draft, otherDrafts: drafts.filter { $0.id != draft.id }) { updated in
+                    // Reload before save so another editor cannot assign the
+                    // same client through an older snapshot of the draft list.
+                    let latest = try repository.load()
+                    let occupied = latest.filter { $0.id != updated.id }.flatMap(\.clients)
+                    guard !updated.clients.contains(where: { reference in occupied.contains { reference.conflicts(with: $0) } }) else {
+                        throw NSError(domain: "MultiLinkDraft", code: 1, userInfo: [
+                            NSLocalizedDescriptionKey: "A selected client is already used by another multi-link."
+                        ])
+                    }
+                    var next = latest
                     if let index = next.firstIndex(where: { $0.id == updated.id }) {
                         next[index] = updated
                     } else {
                         next.append(updated)
                     }
-                    return persist(next)
+                    try repository.save(next)
+                    drafts = next
                 }
             }
         }
@@ -138,7 +150,16 @@ private struct MultiLinkAdminView: View {
 private struct MultiLinkDraftEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: MultiLinkDraft
-    let onSave: (MultiLinkDraft) -> Bool
+    let otherDrafts: [MultiLinkDraft]
+    let onSave: (MultiLinkDraft) throws -> Void
+    @State private var saveError: String?
+    @ObservedObject private var serverStore = ServerStore.shared
+    @StateObject private var loader = ServerClientLoader()
+    @State private var refreshGeneration = 0
+
+    private var occupied: [MultiLinkClientReference] {
+        otherDrafts.flatMap(\.clients)
+    }
 
     var body: some View {
         Form {
@@ -150,11 +171,64 @@ private struct MultiLinkDraftEditor: View {
                     }
                 }
             }
-            Section("Servers and Clients") {
-                Label("Server selection is not available yet", systemImage: "server.rack")
-                    .foregroundStyle(.secondary)
-                Text("Use a separate client for each user and device. A client must not be shared between different users' multi-links.")
+            Section("Publication Server") {
+                Picker("Host", selection: $draft.publicationServerID) {
+                    Text("Choose a server").tag(nil as UUID?)
+                    ForEach(serverStore.servers) { server in
+                        Text(server.displayName).tag(Optional(server.id))
+                    }
+                    if let id = draft.publicationServerID,
+                       !serverStore.servers.contains(where: { $0.id == id }) {
+                        Text("Unavailable server").tag(Optional(id))
+                    }
+                }
+                Text("The link will be hosted on this VPS. Clients can belong to any of your servers.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                Button {
+                    refreshGeneration += 1
+                } label: {
+                    HStack {
+                        Label("Load Clients from All Servers", systemImage: "arrow.clockwise")
+                        if loader.isLoading { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(loader.isLoading || serverStore.servers.isEmpty || !serverStore.isLoaded)
+                if serverStore.servers.isEmpty {
+                    Text("Add servers in Server → Management first.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let error = serverStore.loadError {
+                    Text(error).font(.footnote).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Use a separate client for each user and device. Clients selected in another local multi-link are marked as already used. Remote assignments will be checked when server-side subscription management is available.")
+            }
+            ForEach(serverStore.servers) { server in
+                Section(server.displayName) {
+                    clientRows(server)
+                }
+            }
+            if !draft.clients.isEmpty {
+                Section("Selected Clients") {
+                    ForEach(draft.clients) { reference in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(reference.name.isEmpty ? reference.entryID : reference.name)
+                                Text(reference.peer).font(.caption).foregroundStyle(.secondary)
+                                if !serverStore.servers.contains(where: { $0.id == reference.serverID }) {
+                                    Text("Server is no longer saved").font(.caption).foregroundStyle(.orange)
+                                }
+                            }
+                            Spacer()
+                            Button {
+                                draft.clients.removeAll { $0.id == reference.id }
+                            } label: { Image(systemName: "minus.circle") }
+                                .accessibilityLabel("Remove client")
+                        }
+                    }
+                }
             }
             Section {
                 Button("Generate Multi-Link") { }
@@ -163,6 +237,24 @@ private struct MultiLinkDraftEditor: View {
                 Text("Publishing is not available yet. Saving a draft does not create a URL or install anything on your servers. The validity period starts when the link is published.")
             }
         }
+        .task(id: refreshGeneration) {
+            guard refreshGeneration > 0 else { return }
+            await loader.load(serverStore.servers)
+            guard !Task.isCancelled else { return }
+            // Refresh metadata only from successful protocol results. Keep
+            // missing or unavailable selections until explicitly removed.
+            draft.clients = draft.clients.map { reference in
+                guard let inventory = loader.inventories[reference.serverID],
+                      inventory.serverError == nil, inventory.errors[reference.provider] == nil,
+                      let client = inventory.clients[reference.provider]?.first(where: { $0.id == reference.entryID }) else {
+                    return reference
+                }
+                return client.reference(serverID: reference.serverID)
+            }
+        }
+        .alert("Unable to Save Draft", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) { Button("OK", role: .cancel) { } } message: { Text(saveError ?? "") }
         .navigationTitle("Multi-Link Draft")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -173,11 +265,65 @@ private struct MultiLinkDraftEditor: View {
                 Button("Save Draft") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft.updatedAt = Date()
-                    if onSave(draft) { dismiss() }
+                    do { try onSave(draft); dismiss() }
+                    catch { saveError = error.localizedDescription }
                 }
                 .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+    }
+
+    @ViewBuilder
+    private func clientRows(_ server: SavedServer) -> some View {
+        if let inventory = loader.inventories[server.id] {
+            if let error = inventory.serverError {
+                Text(error).font(.footnote).foregroundStyle(.orange)
+            }
+            ForEach(ServerClientProvider.allCases, id: \.self) { provider in
+                if let error = inventory.errors[provider] {
+                    Text("\(provider.rawValue.uppercased()): \(error)")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+                if let clients = inventory.clients[provider] {
+                    if clients.isEmpty {
+                        Text("\(provider.rawValue.uppercased()): no clients")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(clients) { client in
+                        clientRow(client, serverID: server.id)
+                    }
+                }
+            }
+        } else {
+            Text(loader.isLoading ? "Loading clients…" : "Clients not loaded")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func clientRow(_ client: ServerCatalogClient, serverID: UUID) -> some View {
+        let reference = client.reference(serverID: serverID)
+        let selected = draft.clients.contains { $0.id == reference.id }
+        let used = occupied.contains { reference.conflicts(with: $0) } || draft.clients.contains { $0.id != reference.id && reference.conflicts(with: $0) }
+        return Button {
+            if selected {
+                draft.clients.removeAll { $0.id == reference.id }
+            } else if !used && client.enabled {
+                draft.clients.append(reference)
+            }
+        } label: {
+            HStack {
+                Image(systemName: selected ? "checkmark.square.fill" : "square")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(client.name.isEmpty ? client.id : client.name)
+                        .foregroundStyle(.primary)
+                    Text("\(client.provider.rawValue.uppercased()) · \(client.peer)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if used { Text("Already used").font(.caption).foregroundStyle(.orange) }
+                    if !client.enabled { Text("Inactive or expired").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .disabled(!selected && (used || !client.enabled))
     }
 }
 

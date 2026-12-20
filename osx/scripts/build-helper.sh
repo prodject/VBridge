@@ -14,7 +14,7 @@ for file in "$COMMON"/*.go "$COMMON"/*.c "$COMMON"/*.h "$COMMON"/*.s; do
     cp "$file" "$STAGE/"
 done
 # Required by vbridge_deploy_database.go's go:embed directive.
-cp "$COMMON/wdtt_database_migration.py" "$STAGE/"
+cp "$COMMON/wdtt_database_migration.py" "$COMMON/vbridge_server_catalog_probe.py" "$STAGE/"
 cp "$ROOT"/osx/core/*.go "$ROOT/osx/core/go.mod" "$ROOT/osx/core/go.sum" "$STAGE/"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 cd "$STAGE"

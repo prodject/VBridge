@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/crypto/ssh"
 )
 
 type csqttAdminRequest struct {
@@ -130,23 +132,29 @@ func runCSQTTAdmin(req csqttAdminRequest) serverAdminResponse {
 		return serverAdminResponse{OK: false, Status: "error", Message: "SSH connect failed: " + err.Error()}
 	}
 	defer sshClient.Close()
+	api, closeAPI := newCSQTTAdminAPI(sshClient, req.Host, req.WebPort)
+	defer closeAPI()
+	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+	defer cancel()
+	return api.execute(ctx, req)
+}
+
+func newCSQTTAdminAPI(sshClient *ssh.Client, host string, webPort int) (*csqttAdminAPI, func()) {
 	// Every HTTP connection terminates on the VPS loopback interface through
 	// authenticated SSH. Self-signed HTTPS is expected; redirects are refused.
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return sshClient.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(req.WebPort)))
+			return sshClient.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(webPort)))
 		},
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // TLS inside the SSH tunnel
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
-	defer transport.CloseIdleConnections()
+
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Transport: transport, Jar: jar, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	api := &csqttAdminAPI{client: client, baseURL: "https://" + net.JoinHostPort("127.0.0.1", fmt.Sprint(req.WebPort)), host: net.JoinHostPort(req.Host, fmt.Sprint(req.WebPort))}
-	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
-	defer cancel()
-	return api.execute(ctx, req)
+	api := &csqttAdminAPI{client: client, baseURL: "https://" + net.JoinHostPort("127.0.0.1", fmt.Sprint(webPort)), host: net.JoinHostPort(host, fmt.Sprint(webPort))}
+	return api, transport.CloseIdleConnections
 }
 
 func csqttLoginValue(value string) string {

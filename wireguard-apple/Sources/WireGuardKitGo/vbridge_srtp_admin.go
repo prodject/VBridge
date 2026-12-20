@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -33,6 +34,7 @@ type srtpAdminClient struct {
 }
 
 type srtpAdminResponse struct {
+	Catalog *serverCatalog    `json:"catalog,omitempty"`
 	OK      bool              `json:"ok"`
 	Message string            `json:"message"`
 	Clients []srtpAdminClient `json:"clients,omitempty"`
@@ -74,6 +76,15 @@ func runSRTPAdmin(req srtpAdminRequest) srtpAdminResponse {
 	if req.Host == "" || req.Password == "" {
 		return srtpAdminResponse{OK: false, Message: "server host or SSH password is empty"}
 	}
+	if req.Action == "catalog" {
+		req.Host = strings.TrimPrefix(strings.TrimSuffix(req.Host, "]"), "[")
+		if !validCatalogHost(req.Host) || req.Port < 1 || req.Port > 65535 {
+			return srtpAdminResponse{Message: "Invalid server host or SSH port"}
+		}
+		if strings.Contains(req.Host, ":") && net.ParseIP(req.Host) == nil {
+			return srtpAdminResponse{Message: "Enter a host without a port or URL scheme"}
+		}
+	}
 	client, err := dialDeploySSH(deployRequest{Host: req.Host, User: req.User, Password: req.Password, Port: req.Port})
 	if err != nil {
 		return srtpAdminResponse{OK: false, Message: "SSH connect failed: " + err.Error()}
@@ -82,6 +93,8 @@ func runSRTPAdmin(req srtpAdminRequest) srtpAdminResponse {
 
 	var command string
 	switch req.Action {
+	case "catalog":
+		return collectServerCatalog(client, req)
 	case "list":
 		command = "/usr/local/sbin/vbridge-srtp-client list"
 	case "create":

@@ -101,18 +101,10 @@ func (a *csqttAdminAPI) list(ctx context.Context) ([]csqttAPIClient, error) {
 	return clients, nil
 }
 
-func (a *csqttAdminAPI) execute(ctx context.Context, r csqttAdminRequest) serverAdminResponse {
-	fail := func(err error) serverAdminResponse {
-		return serverAdminResponse{OK: false, Status: "error", Message: err.Error()}
-	}
-	hashes, err := normalizeCSQTTHashes(r.VKHash)
+func (a *csqttAdminAPI) authenticate(ctx context.Context, user, password string) (func(), error) {
+	_, _, err := a.request(ctx, http.MethodPost, "/api/login", map[string]string{"user": csqttLoginValue(user), "pass": csqttLoginValue(password)})
 	if err != nil {
-		return fail(err)
-	}
-	r.VKHash = hashes
-	_, _, err = a.request(ctx, http.MethodPost, "/api/login", map[string]string{"user": csqttLoginValue(r.WebUser), "pass": csqttLoginValue(r.WebPassword)})
-	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	base, _ := url.Parse(a.baseURL)
 	if a.host != "" {
@@ -127,15 +119,31 @@ func (a *csqttAdminAPI) execute(ctx context.Context, r csqttAdminRequest) server
 		}
 	}
 	if !loggedIn {
-		return fail(fmt.Errorf("CSQTT login returned no secure admin session"))
+		return nil, fmt.Errorf("CSQTT login returned no secure admin session")
 	}
 	// Do not fill the server's bounded web-session table with one session per
 	// operation. A cleanup has its own short deadline, even after cancellation.
-	defer func() {
+	return func() {
 		logout, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_, _, _ = a.request(logout, http.MethodPost, "/api/logout", map[string]any{})
-	}()
+	}, nil
+}
+
+func (a *csqttAdminAPI) execute(ctx context.Context, r csqttAdminRequest) serverAdminResponse {
+	fail := func(err error) serverAdminResponse {
+		return serverAdminResponse{OK: false, Status: "error", Message: err.Error()}
+	}
+	hashes, err := normalizeCSQTTHashes(r.VKHash)
+	if err != nil {
+		return fail(err)
+	}
+	r.VKHash = hashes
+	logout, err := a.authenticate(ctx, r.WebUser, r.WebPassword)
+	if err != nil {
+		return fail(err)
+	}
+	defer logout()
 	clients, err := a.list(ctx)
 	if err != nil {
 		return fail(err)

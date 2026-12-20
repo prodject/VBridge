@@ -122,40 +122,40 @@ struct DeployView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
-    @AppStorage("deploy.kind") private var deployKind = DeployServerKind.wdttPlus.rawValue
+    @State private var deployKind = DeployServerKind.wdttPlus.rawValue
     @AppStorage("deploy.launchAction") private var launchActionRaw = ""
-    @AppStorage("deploy.host") private var host = ""
-    @AppStorage("deploy.user") private var user = "root"
-    @AppStorage("deploy.password") private var password = ""
-    @AppStorage("deploy.sshPort") private var sshPort = 22
-    @AppStorage("deploy.dns1") private var dns1 = "1.1.1.1"
-    @AppStorage("deploy.dns2") private var dns2 = "1.0.0.1"
-    @AppStorage("deploy.mainPassword") private var mainPassword = ""
-    @AppStorage("deploy.csqttTunnelPassword") private var csqttTunnelPassword = ""
-    @AppStorage("deploy.csqttWebUser") private var csqttWebUser = "admin"
-    @AppStorage("deploy.csqttWebPassword") private var csqttWebPassword = ""
-    @AppStorage("deploy.adminId") private var adminId = ""
-    @AppStorage("deploy.botToken") private var botToken = ""
-    @AppStorage("deploy.manualPorts") private var manualPorts = false
-    @AppStorage("deploy.dtlsPort") private var dtlsPort = 56000
-    @AppStorage("deploy.wgPort") private var wgPort = 56001
-    @AppStorage("deploy.wdttManualPorts") private var wdttManualPorts = false
-    @AppStorage("deploy.wdttDtlsPort") private var wdttDtlsPort = 56000
-    @AppStorage("deploy.wdttWgPort") private var wdttWgPort = 56001
-    @AppStorage("deploy.csqttManualPorts") private var csqttManualPorts = false
-    @AppStorage("deploy.csqttPeerPort") private var csqttPeerPort = 46000
-    @AppStorage("deploy.csqttWebPort") private var csqttWebPort = 46002
-    @AppStorage("deploy.srtpManualPorts") private var srtpManualPorts = false
-    @AppStorage("deploy.srtpDtlsPort") private var srtpDtlsPort = 57000
-    @AppStorage("deploy.srtpWgPort") private var srtpWgPort = 57001
-    @AppStorage("deploy.serverArch") private var serverArch = "amd64"
-    @AppStorage("deploy.maxPasswords") private var maxPasswords = 50
-    @AppStorage("deploy.maxWorkersPerAccess") private var maxWorkersPerAccess = 0
-    @AppStorage("deploy.maxHandshakes") private var maxHandshakes = 32
-    @AppStorage("deploy.handshakeRate") private var handshakeRate = 24
-    @AppStorage("deploy.maxClientMbps") private var maxClientMbps = 0
-    @AppStorage("deploy.wdttExistingTunEnabled") private var wdttExistingTunEnabled = false
-    @AppStorage("deploy.wdttExistingTunName") private var wdttExistingTunName = ""
+    @State private var host = ""
+    @State private var user = "root"
+    @State private var password = ""
+    @State private var sshPort = 22
+    @State private var dns1 = "1.1.1.1"
+    @State private var dns2 = "1.0.0.1"
+    @State private var mainPassword = ""
+    @State private var csqttTunnelPassword = ""
+    @State private var csqttWebUser = "admin"
+    @State private var csqttWebPassword = ""
+    @State private var adminId = ""
+    @State private var botToken = ""
+    @State private var manualPorts = false
+    @State private var dtlsPort = 56000
+    @State private var wgPort = 56001
+    @State private var wdttManualPorts = false
+    @State private var wdttDtlsPort = 56000
+    @State private var wdttWgPort = 56001
+    @State private var csqttManualPorts = false
+    @State private var csqttPeerPort = 46000
+    @State private var csqttWebPort = 46002
+    @State private var srtpManualPorts = false
+    @State private var srtpDtlsPort = 57000
+    @State private var srtpWgPort = 57001
+    @State private var serverArch = "amd64"
+    @State private var maxPasswords = 50
+    @State private var maxWorkersPerAccess = 0
+    @State private var maxHandshakes = 32
+    @State private var handshakeRate = 24
+    @State private var maxClientMbps = 0
+    @State private var wdttExistingTunEnabled = false
+    @State private var wdttExistingTunName = ""
 
     @State private var isRunning = false
     @State private var currentAction: DeployAction?
@@ -180,6 +180,97 @@ struct DeployView: View {
     @State private var detectedDeployKind: String?
     @State private var currentInstallFlavor: WDTTInstallFlavor?
     @State private var csqttServerVersion: String?
+
+    @ObservedObject private var serverStore = ServerStore.shared
+    private let catalogServerID: UUID
+    @State private var catalogError: String?
+
+    init(serverID: UUID? = nil) {
+        let store = ServerStore.shared
+        let server = store.servers.first { $0.id == (serverID ?? store.selectedID) }
+        catalogServerID = server?.id ?? serverID ?? UUID()
+        let settings = server?.settings ?? ServerDeploymentSettings()
+        _deployKind = State(initialValue: settings.deployKind)
+        _host = State(initialValue: settings.host)
+        _user = State(initialValue: settings.user)
+        _password = State(initialValue: settings.password)
+        _sshPort = State(initialValue: settings.sshPort)
+        _dns1 = State(initialValue: settings.dns1)
+        _dns2 = State(initialValue: settings.dns2)
+        _mainPassword = State(initialValue: settings.mainPassword)
+        _csqttTunnelPassword = State(initialValue: settings.csqttTunnelPassword)
+        _csqttWebUser = State(initialValue: settings.csqttWebUser)
+        _csqttWebPassword = State(initialValue: settings.csqttWebPassword)
+        _adminId = State(initialValue: settings.adminId)
+        _botToken = State(initialValue: settings.botToken)
+        _manualPorts = State(initialValue: settings.manualPorts)
+        _dtlsPort = State(initialValue: settings.dtlsPort)
+        _wgPort = State(initialValue: settings.wgPort)
+        _wdttManualPorts = State(initialValue: settings.wdttManualPorts)
+        _wdttDtlsPort = State(initialValue: settings.wdttDtlsPort)
+        _wdttWgPort = State(initialValue: settings.wdttWgPort)
+        _csqttManualPorts = State(initialValue: settings.csqttManualPorts)
+        _csqttPeerPort = State(initialValue: settings.csqttPeerPort)
+        _csqttWebPort = State(initialValue: settings.csqttWebPort)
+        _srtpManualPorts = State(initialValue: settings.srtpManualPorts)
+        _srtpDtlsPort = State(initialValue: settings.srtpDtlsPort)
+        _srtpWgPort = State(initialValue: settings.srtpWgPort)
+        _serverArch = State(initialValue: settings.serverArch)
+        _maxPasswords = State(initialValue: settings.maxPasswords)
+        _maxWorkersPerAccess = State(initialValue: settings.maxWorkersPerAccess)
+        _maxHandshakes = State(initialValue: settings.maxHandshakes)
+        _handshakeRate = State(initialValue: settings.handshakeRate)
+        _maxClientMbps = State(initialValue: settings.maxClientMbps)
+        _wdttExistingTunEnabled = State(initialValue: settings.wdttExistingTunEnabled)
+        _wdttExistingTunName = State(initialValue: settings.wdttExistingTunName)
+    }
+
+    private var catalogSettings: ServerDeploymentSettings {
+        var settings = ServerDeploymentSettings()
+        settings.deployKind = deployKind
+        settings.host = host
+        settings.user = user
+        settings.password = password
+        settings.sshPort = sshPort
+        settings.dns1 = dns1
+        settings.dns2 = dns2
+        settings.mainPassword = mainPassword
+        settings.csqttTunnelPassword = csqttTunnelPassword
+        settings.csqttWebUser = csqttWebUser
+        settings.csqttWebPassword = csqttWebPassword
+        settings.adminId = adminId
+        settings.botToken = botToken
+        settings.manualPorts = manualPorts
+        settings.dtlsPort = dtlsPort
+        settings.wgPort = wgPort
+        settings.wdttManualPorts = wdttManualPorts
+        settings.wdttDtlsPort = wdttDtlsPort
+        settings.wdttWgPort = wdttWgPort
+        settings.csqttManualPorts = csqttManualPorts
+        settings.csqttPeerPort = csqttPeerPort
+        settings.csqttWebPort = csqttWebPort
+        settings.srtpManualPorts = srtpManualPorts
+        settings.srtpDtlsPort = srtpDtlsPort
+        settings.srtpWgPort = srtpWgPort
+        settings.serverArch = serverArch
+        settings.maxPasswords = maxPasswords
+        settings.maxWorkersPerAccess = maxWorkersPerAccess
+        settings.maxHandshakes = maxHandshakes
+        settings.handshakeRate = handshakeRate
+        settings.maxClientMbps = maxClientMbps
+        settings.wdttExistingTunEnabled = wdttExistingTunEnabled
+        settings.wdttExistingTunName = wdttExistingTunName
+        return settings
+    }
+
+    private func persistCatalogSettings() {
+        guard serverStore.isLoaded else { return }
+        let exists = serverStore.servers.contains { $0.id == catalogServerID }
+        guard exists || catalogSettings != ServerDeploymentSettings() else { return }
+        do {
+            try serverStore.saveSettings(catalogSettings, for: catalogServerID)
+        } catch { catalogError = error.localizedDescription }
+    }
 
     private let wdttServerArchitectures = ["amd64", "arm64"]
     private let maxPasswordsOptions = [10, 25, 50, 75, 100, 150, 200, 300, 500]
@@ -622,7 +713,18 @@ struct DeployView: View {
         } message: {
             Text("The app will uninstall \(selectedDeployKind.title) from the server and then install it again using the current Deploy settings.")
         }
+        .onChange(of: catalogSettings) { _ in persistCatalogSettings() }
+        .onDisappear { persistCatalogSettings() }
+        .alert("Unable to Save Server", isPresented: Binding(
+            get: { catalogError != nil }, set: { if !$0 { catalogError = nil } }
+        )) { Button("OK", role: .cancel) { } } message: { Text(catalogError ?? "") }
+        .disabled(!serverStore.isLoaded)
         .task {
+            guard serverStore.isLoaded else { catalogError = serverStore.loadError; return }
+            if serverStore.servers.contains(where: { $0.id == catalogServerID }) {
+                do { try serverStore.select(catalogServerID) }
+                catch { catalogError = error.localizedDescription; return }
+            }
             syncVisiblePorts(for: selectedDeployKind)
             await refreshSavedServerStatus()
             consumePendingLaunchActionIfNeeded()

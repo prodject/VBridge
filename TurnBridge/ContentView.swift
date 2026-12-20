@@ -2215,7 +2215,7 @@ struct ContentView: View {
             return false
         }
         do {
-            applyDeploySettings(try ConfigParser.parseDeploySettings(from: url.absoluteString))
+            try applyDeploySettings(try ConfigParser.parseDeploySettings(from: url.absoluteString))
             SharedLogger.info("Server deploy settings imported from URL")
             showAlert(title: "Server Imported", message: "Deploy server settings were saved.")
         } catch {
@@ -3242,7 +3242,7 @@ struct ContentView: View {
         do {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.lowercased().hasPrefix(ConfigParser.deploySettingsScheme) {
-                applyDeploySettings(try ConfigParser.parseDeploySettings(from: trimmed))
+                try applyDeploySettings(try ConfigParser.parseDeploySettings(from: trimmed))
                 SharedLogger.info("Server deploy settings imported")
                 withAnimation { showImportModal = false }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -3274,27 +3274,47 @@ struct ContentView: View {
         }
     }
 
-    private func applyDeploySettings(_ settings: DeploySettingsLink) {
-        let defaults = UserDefaults.standard
-        defaults.set(settings.deployKind.rawValue, forKey: "deploy.kind")
-        defaults.set(settings.host, forKey: "deploy.host")
-        defaults.set(settings.user, forKey: "deploy.user")
-        defaults.set(settings.password, forKey: "deploy.password")
-        defaults.set(settings.sshPort, forKey: "deploy.sshPort")
-        defaults.set(settings.dns1, forKey: "deploy.dns1")
-        defaults.set(settings.dns2, forKey: "deploy.dns2")
-        defaults.set(settings.mainPassword, forKey: "deploy.mainPassword")
-        defaults.set(settings.csqttTunnelPassword ?? "", forKey: "deploy.csqttTunnelPassword")
-        defaults.set(settings.csqttWebUser ?? "admin", forKey: "deploy.csqttWebUser")
-        defaults.set(settings.csqttWebPassword ?? "", forKey: "deploy.csqttWebPassword")
-        defaults.set(settings.adminId, forKey: "deploy.adminId")
-        defaults.set(settings.botToken, forKey: "deploy.botToken")
-        defaults.set(settings.manualPorts, forKey: "deploy.manualPorts")
-        defaults.set(settings.dtlsPort, forKey: "deploy.dtlsPort")
-        defaults.set(settings.wgPort, forKey: "deploy.wgPort")
-        defaults.set(settings.serverArch, forKey: "deploy.serverArch")
-        defaults.set(settings.wdttExistingTunEnabled ?? false, forKey: "deploy.wdttExistingTunEnabled")
-        defaults.set(settings.wdttExistingTunName ?? "", forKey: "deploy.wdttExistingTunName")
+    private func applyDeploySettings(_ settings: DeploySettingsLink) throws {
+        let serverStore = ServerStore.shared
+        let existing = serverStore.servers.first {
+            $0.settings.host.caseInsensitiveCompare(settings.host) == .orderedSame &&
+            $0.settings.user == settings.user && $0.settings.sshPort == settings.sshPort
+        }
+        var configuration = existing?.settings ?? ServerDeploymentSettings()
+        configuration.deployKind = settings.deployKind.rawValue
+        configuration.host = settings.host
+        configuration.user = settings.user
+        configuration.password = settings.password
+        configuration.sshPort = settings.sshPort
+        configuration.dns1 = settings.dns1
+        configuration.dns2 = settings.dns2
+        configuration.mainPassword = settings.mainPassword
+        configuration.csqttTunnelPassword = settings.csqttTunnelPassword ?? ""
+        configuration.csqttWebUser = settings.csqttWebUser ?? "admin"
+        configuration.csqttWebPassword = settings.csqttWebPassword ?? ""
+        configuration.adminId = settings.adminId
+        configuration.botToken = settings.botToken
+        configuration.manualPorts = settings.manualPorts
+        configuration.dtlsPort = settings.dtlsPort
+        configuration.wgPort = settings.wgPort
+        configuration.serverArch = settings.serverArch
+        configuration.wdttExistingTunEnabled = settings.wdttExistingTunEnabled ?? false
+        configuration.wdttExistingTunName = settings.wdttExistingTunName ?? ""
+        switch settings.deployKind {
+        case .csqtt:
+            configuration.csqttManualPorts = settings.manualPorts
+            configuration.csqttPeerPort = settings.dtlsPort
+            configuration.csqttWebPort = settings.wgPort
+        case .srtp:
+            configuration.srtpManualPorts = settings.manualPorts
+            configuration.srtpDtlsPort = settings.dtlsPort
+            configuration.srtpWgPort = settings.wgPort
+        default:
+            configuration.wdttManualPorts = settings.manualPorts
+            configuration.wdttDtlsPort = settings.dtlsPort
+            configuration.wdttWgPort = settings.wgPort
+        }
+        try serverStore.saveSettings(configuration, for: existing?.id ?? UUID())
     }
 
     private func importFromFilePicker() {
@@ -3464,13 +3484,13 @@ struct ContentView: View {
     }
 
     private func shouldSuggestWDTTServerUpdate(serverVersion: String, updateKey: String) -> Bool {
-        let defaults = UserDefaults.standard
-        let deployKind = defaults.string(forKey: "deploy.kind") ?? DeployServerKind.wdttPlus.rawValue
+        guard let settings = ServerStore.shared.selectedSettings else { return false }
+        let deployKind = settings.deployKind
         guard deployKind == DeployServerKind.wdttPlus.rawValue else { return false }
 
-        let host = (defaults.string(forKey: "deploy.host") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let password = defaults.string(forKey: "deploy.password") ?? ""
-        let mainPassword = defaults.string(forKey: "deploy.mainPassword") ?? ""
+        let host = settings.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let password = settings.password
+        let mainPassword = settings.mainPassword
         guard !host.isEmpty && !password.isEmpty && !mainPassword.isEmpty else { return false }
         guard let parsedServerVersion = Int(serverVersion.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         guard parsedServerVersion < bundledWDTTServerVersion else { return false }
@@ -3478,15 +3498,15 @@ struct ContentView: View {
     }
 
     private func fetchWDTTServerVersionIfNeeded() async -> String? {
-        let defaults = UserDefaults.standard
-        let deployKind = defaults.string(forKey: "deploy.kind") ?? DeployServerKind.wdttPlus.rawValue
+        guard let settings = ServerStore.shared.selectedSettings else { return nil }
+        let deployKind = settings.deployKind
         guard deployKind == DeployServerKind.wdttPlus.rawValue else { return nil }
 
-        let host = (defaults.string(forKey: "deploy.host") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let user = (defaults.string(forKey: "deploy.user") ?? "root").trimmingCharacters(in: .whitespacesAndNewlines)
-        let password = defaults.string(forKey: "deploy.password") ?? ""
-        let mainPassword = defaults.string(forKey: "deploy.mainPassword") ?? ""
-        let sshPort = defaults.object(forKey: "deploy.sshPort") as? Int ?? 22
+        let host = settings.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = settings.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        let password = settings.password
+        let mainPassword = settings.mainPassword
+        let sshPort = settings.sshPort
         guard !host.isEmpty, !password.isEmpty, !mainPassword.isEmpty, (1...65535).contains(sshPort) else { return nil }
 
         let request = WDTTDeployStatusRequest(
@@ -3501,17 +3521,17 @@ struct ContentView: View {
             mainPassword: mainPassword,
             adminId: "",
             botToken: "",
-            dtlsPort: defaults.object(forKey: "deploy.dtlsPort") as? Int ?? 56000,
-            wgPort: defaults.object(forKey: "deploy.wgPort") as? Int ?? 56001,
-            dns1: defaults.string(forKey: "deploy.dns1") ?? "",
-            dns2: defaults.string(forKey: "deploy.dns2") ?? "",
-            maxPasswords: defaults.object(forKey: "deploy.maxPasswords") as? Int ?? 50,
-            maxWorkersPerAccess: defaults.object(forKey: "deploy.maxWorkersPerAccess") as? Int ?? 0,
-            maxHandshakes: defaults.object(forKey: "deploy.maxHandshakes") as? Int ?? 32,
-            handshakeRate: defaults.object(forKey: "deploy.handshakeRate") as? Int ?? 24,
-            maxClientMbps: defaults.object(forKey: "deploy.maxClientMbps") as? Int ?? 0,
-            wdttExistingTunEnabled: defaults.bool(forKey: "deploy.wdttExistingTunEnabled"),
-            wdttExistingTunName: defaults.string(forKey: "deploy.wdttExistingTunName") ?? "",
+            dtlsPort: settings.dtlsPort,
+            wgPort: settings.wgPort,
+            dns1: settings.dns1,
+            dns2: settings.dns2,
+            maxPasswords: settings.maxPasswords,
+            maxWorkersPerAccess: settings.maxWorkersPerAccess,
+            maxHandshakes: settings.maxHandshakes,
+            handshakeRate: settings.handshakeRate,
+            maxClientMbps: settings.maxClientMbps,
+            wdttExistingTunEnabled: settings.wdttExistingTunEnabled,
+            wdttExistingTunName: settings.wdttExistingTunName,
             stateArchiveBase64: ""
         )
 
