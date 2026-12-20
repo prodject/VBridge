@@ -15,13 +15,19 @@ import (
 )
 
 type srtpAdminRequest struct {
-	Action   string `json:"action"`
-	Host     string `json:"host"`
-	User     string `json:"user"`
-	Password string `json:"password"`
-	Port     int    `json:"port"`
-	Label    string `json:"label,omitempty"`
-	ClientID string `json:"clientId,omitempty"`
+	ServiceID        string          `json:"serviceID,omitempty"`
+	Token            string          `json:"token,omitempty"`
+	ExpectedRevision string          `json:"expectedRevision,omitempty"`
+	SubPort          int             `json:"subPort,omitempty"`
+	Payload          json.RawMessage `json:"payload,omitempty"`
+	Patch            json.RawMessage `json:"patch,omitempty"`
+	Action           string          `json:"action"`
+	Host             string          `json:"host"`
+	User             string          `json:"user"`
+	Password         string          `json:"password"`
+	Port             int             `json:"port"`
+	Label            string          `json:"label,omitempty"`
+	ClientID         string          `json:"clientId,omitempty"`
 }
 
 type srtpAdminClient struct {
@@ -34,11 +40,12 @@ type srtpAdminClient struct {
 }
 
 type srtpAdminResponse struct {
-	Catalog *serverCatalog    `json:"catalog,omitempty"`
-	OK      bool              `json:"ok"`
-	Message string            `json:"message"`
-	Clients []srtpAdminClient `json:"clients,omitempty"`
-	Output  string            `json:"output,omitempty"`
+	SubscriptionAdmin *subscriptionAdminResponse `json:"subscriptionAdmin,omitempty"`
+	Catalog           *serverCatalog             `json:"catalog,omitempty"`
+	OK                bool                       `json:"ok"`
+	Message           string                     `json:"message"`
+	Clients           []srtpAdminClient          `json:"clients,omitempty"`
+	Output            string                     `json:"output,omitempty"`
 }
 
 //export VBridgeWGSRTPAdmin
@@ -76,7 +83,7 @@ func runSRTPAdmin(req srtpAdminRequest) srtpAdminResponse {
 	if req.Host == "" || req.Password == "" {
 		return srtpAdminResponse{OK: false, Message: "server host or SSH password is empty"}
 	}
-	if req.Action == "catalog" {
+	if req.Action == "catalog" || strings.HasPrefix(req.Action, "sub.") {
 		req.Host = strings.TrimPrefix(strings.TrimSuffix(req.Host, "]"), "[")
 		if !validCatalogHost(req.Host) || req.Port < 1 || req.Port > 65535 {
 			return srtpAdminResponse{Message: "Invalid server host or SSH port"}
@@ -85,12 +92,20 @@ func runSRTPAdmin(req srtpAdminRequest) srtpAdminResponse {
 			return srtpAdminResponse{Message: "Enter a host without a port or URL scheme"}
 		}
 	}
+	if strings.HasPrefix(req.Action, "sub.") {
+		if err := validateSubscriptionRequest(req); err != nil {
+			return srtpAdminResponse{Message: err.Error()}
+		}
+	}
 	client, err := dialDeploySSH(deployRequest{Host: req.Host, User: req.User, Password: req.Password, Port: req.Port})
 	if err != nil {
 		return srtpAdminResponse{OK: false, Message: "SSH connect failed: " + err.Error()}
 	}
 	defer client.Close()
 
+	if strings.HasPrefix(req.Action, "sub.") {
+		return runSubscriptionAdmin(client, req)
+	}
 	var command string
 	switch req.Action {
 	case "catalog":

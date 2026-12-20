@@ -8,6 +8,8 @@ The project is based on the repositories listed in the **Acknowledgments** secti
 
 ## Extended features:
 
+* **Multi-Link Server Administration:** Settings → Server → Multi-Link can host version-1 multi-links on a VPS, publish selected SRTP/CSQTT clients, manage compatible existing subscriptions, edit expiry/composition and revoke links while preserving their URLs. Server operations use the shared Go engine; client-side subscription URL import/sync is a subsequent stage. See [integration notes](docs/multi-link-integration.md).
+
 * **Auto-Update Pipeline:** The app can check GitHub Releases and download the latest IPA directly.
 * **Manual Update Trigger:** Dedicated **Check update** action on the main screen.
 * **Manual Captcha Mode:** Optional mode to disable automatic captcha solving and force manual flow.

@@ -44,7 +44,10 @@ private struct MultiLinkAdminView: View {
     var body: some View {
         List {
             Section {
-                Text("Multi-links are not published yet. You can save a draft now; choose servers and clients before publishing becomes available.")
+                NavigationLink(destination: SubscriptionAdminView()) {
+                    Label("Published Multi-Links", systemImage: "network")
+                }
+                Text("Manage published multi-links on your servers, including compatible existing subscriptions.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
@@ -203,7 +206,7 @@ private struct MultiLinkDraftEditor: View {
                     Text(error).font(.footnote).foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("Use a separate client for each user and device. Clients selected in another local multi-link are marked as already used. Remote assignments will be checked when server-side subscription management is available.")
+                Text("Use a separate client for each user and device. Clients selected in another local multi-link are marked as already used. Existing server assignments are checked again before publishing.")
             }
             ForEach(serverStore.servers) { server in
                 Section(server.displayName) {
@@ -231,10 +234,14 @@ private struct MultiLinkDraftEditor: View {
                 }
             }
             Section {
-                Button("Generate Multi-Link") { }
-                    .disabled(true)
+                NavigationLink {
+                    SubscriptionAdminView(initialServerID: draft.publicationServerID, draft: draft)
+                } label: {
+                    Label("Publish Multi-Link", systemImage: "link.badge.plus")
+                }
+                .disabled(draft.publicationServerID == nil || draft.clients.isEmpty || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } footer: {
-                Text("Publishing is not available yet. Saving a draft does not create a URL or install anything on your servers. The validity period starts when the link is published.")
+                Text("Saving a draft does not publish it. Publication checks current client configurations and keeps the URL stable when an existing link is edited.")
             }
         }
         .task(id: refreshGeneration) {
