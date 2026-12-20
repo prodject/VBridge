@@ -4,103 +4,105 @@ import Combine
 class ProfileStore: ObservableObject {
     @Published var profiles: [VPNProfile] = []
     @Published var selectedProfileID: UUID?
+    @Published private(set) var subscriptions: [ClientSubscription] = []
+    @Published private(set) var persistenceError: String?
+    @Published private(set) var isLoaded = false
+    private let repository: ProfileLibraryRepository
+    private let deleteLegacyToken: (UUID) -> Void
+    private var committed = ProfileLibraryState()
+    private var tokens: [String: String] = [:]
 
-    private let profilesKey = "vpnProfiles"
-    private let selectedIDKey = "selectedProfileID"
+    var library: ProfileLibraryState {
+        ProfileLibraryState(profiles: profiles, selectedProfileID: selectedProfileID, subscriptions: subscriptions, tokens: tokens)
+    }
 
     var selectedProfile: VPNProfile? {
-        get {
-            guard let id = selectedProfileID else { return nil }
-            return profiles.first { $0.id == id }
-        }
+        get { profiles.first { $0.id == selectedProfileID } }
         set {
-            guard let newValue, let idx = profiles.firstIndex(where: { $0.id == newValue.id }) else { return }
-            profiles[idx] = newValue
+            guard let newValue, let index = profiles.firstIndex(where: { $0.id == newValue.id }) else { return }
+            profiles[index] = newValue
             save()
         }
     }
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: profilesKey),
-           let decoded = try? JSONDecoder().decode([VPNProfile].self, from: data) {
-            self.profiles = decoded
-            if let idString = UserDefaults.standard.string(forKey: selectedIDKey),
-               let id = UUID(uuidString: idString),
-               decoded.contains(where: { $0.id == id }) {
-                self.selectedProfileID = id
-            } else {
-                self.selectedProfileID = decoded.first?.id
-            }
-        } else {
-            migrateFromLegacy()
-        }
+    init(repository: ProfileLibraryRepository = ProfileLibraryRepository(vault: ProfileLibraryKeychain()),
+         deleteLegacyToken: @escaping (UUID) -> Void = { CSQTTTokenStore.delete(for: $0) }) {
+        self.repository = repository
+        self.deleteLegacyToken = deleteLegacyToken
+        reload()
     }
 
-    func addProfile(_ profile: VPNProfile) {
-        var p = profile
-        p.name = uniqueName(for: p.name.isEmpty ? "Profile" : p.name)
-        profiles.append(p)
-        selectedProfileID = p.id
-        save()
+    func reload() {
+        do {
+            let state = try repository.load()
+            publish(state)
+            committed = state
+            isLoaded = true
+            persistenceError = nil
+        } catch { persistenceError = error.localizedDescription; isLoaded = false }
+    }
+
+    private func publish(_ state: ProfileLibraryState) {
+        subscriptions = state.subscriptions
+        tokens = state.tokens
+        profiles = state.profiles
+        selectedProfileID = state.selectedProfileID
+    }
+
+    func commit(_ state: ProfileLibraryState) throws {
+        guard isLoaded else { throw ClientSubscriptionFailure(code: "storage", message: persistenceError ?? "Profile library is unavailable.") }
+        try repository.save(state)
+        committed = state
+        publish(state)
+        persistenceError = nil
+    }
+
+    @discardableResult
+    func addProfile(_ profile: VPNProfile) -> Bool {
+        var profile = profile
+        // Single-profile imports/sharing are independent of the source device's
+        // subscription. They never inherit a foreign ownership reference.
+        profile.subId = nil
+        profile.subEntryId = nil
+        profile.name = uniqueName(for: profile.name.isEmpty ? "Profile" : profile.name)
+        var next = library
+        next.profiles.append(profile)
+        next.selectedProfileID = profile.id
+        do { try commit(next); return true }
+        catch { persistenceError = error.localizedDescription; return false }
     }
 
     func deleteProfile(_ id: UUID) {
-        CSQTTTokenStore.delete(for: id)
-        profiles.removeAll { $0.id == id }
-        if selectedProfileID == id {
-            selectedProfileID = profiles.first?.id
+        var next = library
+        if let subID = next.profiles.first(where: { $0.id == id })?.subId,
+           let index = next.subscriptions.firstIndex(where: { $0.id == subID }) {
+            // Force a full response on the next refresh rather than accepting
+            // a 304 against an incomplete local list.
+            next.subscriptions[index].etag = nil
         }
-        save()
+        next.profiles.removeAll { $0.id == id }
+        next.tokens[id.uuidString] = nil
+        if next.selectedProfileID == id { next.selectedProfileID = next.profiles.first?.id }
+        do { try commit(next); deleteLegacyToken(id) }
+        catch { persistenceError = error.localizedDescription }
+    }
+
+    func removeSubscription(_ id: String) throws {
+        let removed = profiles.filter { $0.subId == id }.map(\.id)
+        try commit(ClientSubscriptionSync.removing(id, from: library))
+        for id in removed { deleteLegacyToken(id) }
     }
 
     func uniqueName(for base: String) -> String {
-        let existingNames = Set(profiles.map(\.name))
-        if !existingNames.contains(base) { return base }
-        var counter = 2
-        while existingNames.contains("\(base) \(counter)") {
-            counter += 1
-        }
-        return "\(base) \(counter)"
+        let existing = Set(profiles.map(\.name))
+        if !existing.contains(base) { return base }
+        var index = 2
+        while existing.contains("\(base) \(index)") { index += 1 }
+        return "\(base) \(index)"
     }
 
     func save() {
-        if let data = try? JSONEncoder().encode(profiles) {
-            UserDefaults.standard.set(data, forKey: profilesKey)
-        }
-        if let id = selectedProfileID {
-            UserDefaults.standard.set(id.uuidString, forKey: selectedIDKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: selectedIDKey)
-        }
-    }
-
-    private func migrateFromLegacy() {
-        let defaults = UserDefaults.standard
-        let legacyNValue: Int = {
-            guard defaults.object(forKey: "nValue") != nil else { return 10 }
-            return max(defaults.integer(forKey: "nValue"), 1)
-        }()
-        guard let vkLink = defaults.string(forKey: "vkLink"),
-              !vkLink.contains("YOUR_INVITE_LINK") else { return }
-
-        let profile = VPNProfile(
-            name: "Profile 1",
-            vkLink: vkLink,
-            peerAddr: defaults.string(forKey: "peerAddr") ?? "",
-            listenAddr: defaults.string(forKey: "listenAddr") ?? "127.0.0.1:9000",
-            nValue: legacyNValue,
-            credsGroupSize: max(defaults.object(forKey: "credsGroupSize") as? Int ?? 12, 1),
-            wgQuickConfig: defaults.string(forKey: "wgQuickConfig") ?? "",
-            turnHost: defaults.string(forKey: "turnHost") ?? "",
-            turnPort: defaults.string(forKey: "turnPort") ?? "",
-            useUdp: defaults.object(forKey: "useUdp") as? Bool ?? false
-        )
-        profiles = [profile]
-        selectedProfileID = profile.id
-        save()
-
-        for key in ["vkLink", "peerAddr", "listenAddr", "nValue", "credsGroupSize", "wgQuickConfig", "turnHost", "turnPort", "useUdp"] {
-            defaults.removeObject(forKey: key)
-        }
+        do { try commit(library) }
+        catch { publish(committed); persistenceError = error.localizedDescription }
     }
 }

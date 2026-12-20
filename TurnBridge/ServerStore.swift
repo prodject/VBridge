@@ -40,6 +40,14 @@ final class ServerStore: ObservableObject {
         state = next
     }
 
+    func saveServer(_ server: SavedServer) throws {
+        var next = state
+        if let index = next.servers.firstIndex(where: { $0.id == server.id }) { next.servers[index] = server }
+        else { next.servers.append(server) }
+        next.selectedID = server.id
+        try commit(next)
+    }
+
     func saveSettings(_ settings: ServerDeploymentSettings, for id: UUID) throws {
         var next = state
         if let index = next.servers.firstIndex(where: { $0.id == id }) {

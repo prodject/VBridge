@@ -4,9 +4,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private enum MacPage: String, CaseIterable, Identifiable {
-    case connection = "Connection", profiles = "Profiles", activity = "Activity"
+    case connection = "Connection", profiles = "Profiles", multiLinks = "Multi-Links", servers = "Servers", activity = "Activity"
     var id: String { rawValue }
-    var icon: String { switch self { case .connection: "shield.lefthalf.filled"; case .profiles: "rectangle.stack"; case .activity: "waveform.path.ecg" } }
+    var icon: String { switch self { case .connection: "shield.lefthalf.filled"; case .profiles: "rectangle.stack"; case .multiLinks: "link"; case .servers: "server.rack"; case .activity: "waveform.path.ecg" } }
 }
 
 struct MacRootView: View {
@@ -45,6 +45,8 @@ struct MacRootView: View {
                     switch page ?? .connection {
                     case .connection: connection
                     case .profiles: profiles
+                    case .multiLinks: MacMultiLinksView(store: store, onImport: { importing = true })
+                    case .servers: MacServersView()
                     case .activity: activity
                     }
                 }.padding(32)
@@ -151,14 +153,15 @@ struct MacRootView: View {
                         HStack(spacing: 16) {
                             Image(systemName: "server.rack").font(.title2).foregroundStyle(.indigo)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(profile.name).font(.headline)
+                                HStack { Text(profile.name).font(.headline); if profile.subId != nil { Label("Multi-Link", systemImage: "link").font(.caption).foregroundStyle(.indigo) } }
                                 Text("\(profile.transportMode.title) · \(profile.peerAddr)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if store.selected == profile.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.indigo) }
                             Button("Use") { store.selected = profile.id }.disabled(engine.active)
                             Menu {
-                                Button("Edit") { editing = profile }.disabled(engine.active)
+                                Button("Edit") { editing = profile }.disabled(engine.active || profile.subId != nil)
+                                if profile.subId != nil { Button("Manage Multi-Link") { page = .multiLinks } }
                                 Button("Export JSON…") { exportProfile(profile) }
                                 Button("Delete", role: .destructive) { delete(profile) }.disabled(engine.active)
                             } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 25)
@@ -223,19 +226,32 @@ struct MacImportView: View {
     @State private var manual = false
     @State private var text = ""
     @State private var error: String?
+    @State private var isImporting = false
+    @State private var importJob: Task<Void, Never>?
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Bring your connection along.").font(.system(size: 27, weight: .bold, design: .rounded))
-            Text("Paste a VBridge, CSQTT or WDTT link, or choose an exported JSON profile.").foregroundStyle(.secondary)
+            Text("Paste a multi-link URL, a VBridge / CSQTT / WDTT link, or choose a saved profile.").foregroundStyle(.secondary)
             TextEditor(text: $text).font(.system(.body, design: .monospaced)).frame(height: 150).padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
             if let error { Text(error).foregroundStyle(.red).font(.caption) }
             HStack {
                 Button("Choose File…") { chooseFile() }
                 Button("Create Manually") { manual = true }
-                Spacer(); Button("Cancel", role: .cancel) { dismiss() }
-                Button("Import") { do { try store.importText(text); dismiss() } catch { self.error = error.localizedDescription } }.buttonStyle(.glassProminent).disabled(text.isEmpty)
+                Spacer()
+                if isImporting { ProgressView().controlSize(.small) }
+                Button("Cancel", role: .cancel) { importJob?.cancel(); dismiss() }
+                Button("Import") {
+                    isImporting = true
+                    importJob = Task {
+                        defer { isImporting = false }
+                        do { try await store.importText(text); dismiss() }
+                        catch is CancellationError { }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }.buttonStyle(.glassProminent).disabled(text.isEmpty || isImporting)
             }
         }.padding(32).frame(width: 620)
+        .onDisappear { importJob?.cancel() }
         .sheet(isPresented: $manual) { MacProfileEditor(profile: VPNProfile(name: "New profile", transportMode: .srtp), store: store) }
     }
     private func chooseFile() {

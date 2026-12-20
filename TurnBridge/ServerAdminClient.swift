@@ -1,6 +1,5 @@
 import Foundation
 import WireGuardKitGo
-import UIKit
 
 enum ServerManagementTarget: Sendable {
     case wdtt(ServerAdminTarget)

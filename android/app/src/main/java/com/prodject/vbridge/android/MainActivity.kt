@@ -84,17 +84,35 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun ConnectorApp() {
-        val store = remember { ClientStore(this) }
+        val store = remember { ClientStore.get(this) }
         var profiles by remember { mutableStateOf<List<ClientProfile>>(emptyList()) }
+        var subscriptions by remember { mutableStateOf<List<ClientSubscriptionRecord>>(emptyList()) }
+        var subscriptionBusy by remember { mutableStateOf<String?>(null) }
+        var subscriptionErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var deleteSubscription by remember { mutableStateOf<ClientSubscriptionRecord?>(null) }
         var selected by remember { mutableStateOf("") }
         var theme by remember { mutableStateOf(store.theme()) }
         var loadError by remember { mutableStateOf<String?>(null) }
-        fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId() }.onFailure { loadError = appText(R.string.vault_open_failed) } }
+        fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId(); subscriptions = store.subscriptions() }.onFailure { loadError = appText(R.string.vault_open_failed) } }
         DisposableEffect(Unit) {
             nearby.importProfile = { config -> store.save(config); reload() }
             onDispose { nearby.importProfile = null }
         }
-        LaunchedEffect(Unit) { reload() }
+        LaunchedEffect(Unit) {
+            reload()
+            for (record in runCatching { store.subscriptions() }.getOrDefault(emptyList())) {
+                if (subscriptionBusy != null) break
+                subscriptionBusy = record.id
+                try {
+                    SubscriptionClient.update(store, record.url, record.etag, record.id)
+                    reload()
+                    subscriptionErrors = subscriptionErrors - record.id
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    subscriptionErrors = subscriptionErrors + (record.id to SubscriptionClient.message(e))
+                } finally { subscriptionBusy = null }
+            }
+        }
         val state by ConnectorState.state.collectAsStateWithLifecycle()
         val logs by ConnectorState.logs.collectAsStateWithLifecycle()
         val link by incoming.collectAsStateWithLifecycle()
@@ -152,6 +170,21 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(Unit) { checkUpdates(manual = false) }
         fun importText(value: String) {
+            if (SubscriptionClient.isURL(value)) {
+                if (subscriptionBusy != null) { notify(appText(R.string.multilink_busy)); return }
+                subscriptionBusy = "import"
+                scope.launch {
+                    try {
+                        SubscriptionClient.update(store, value)
+                        reload(); importing = false; raw = ""; tab = 2
+                        notify(appText(R.string.multilink_imported))
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        notify(SubscriptionClient.message(e))
+                    } finally { subscriptionBusy = null }
+                }
+                return
+            }
             scope.launch {
                 try {
                     val parsed = withContext(Dispatchers.Default) { Mobile.importProfile(value) }
@@ -217,7 +250,7 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
                     NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp,
                         modifier = Modifier.heightIn(min = if (display.largePortrait) 88.dp else 80.dp)) {
-                        listOf(appText(R.string.connection_tab) to Icons.Rounded.PowerSettingsNew, appText(R.string.clients_tab) to Icons.Rounded.Dns, appText(R.string.logs_tab) to Icons.AutoMirrored.Rounded.Notes)
+                        listOf(appText(R.string.connection_tab) to Icons.Rounded.PowerSettingsNew, appText(R.string.clients_tab) to Icons.Rounded.Dns, appText(R.string.multilinks_title) to Icons.Rounded.Link, appText(R.string.logs_tab) to Icons.AutoMirrored.Rounded.Notes)
                             .forEachIndexed { index, item -> NavigationBarItem(selected = tab == index, onClick = { tab = index },
                                 icon = { Icon(item.second, item.first, Modifier.size(if (display.largePortrait) 28.dp else 24.dp)) },
                                 label = { Text(item.first, fontSize = if (display.largePortrait) 13.sp else 11.sp, maxLines = 1) }) }
@@ -237,8 +270,28 @@ class MainActivity : ComponentActivity() {
                             0 -> HomeScreen(state, current, onConnect = { if (busy) stop() else current?.let { connect(it.id) } ?: run { importing = true } },
                                 onClients = { if (profiles.isEmpty()) importing = true else tab = 1 }, onAdd = { importing = true })
                             1 -> ClientsScreen(profiles, selected, state, onSelect = { id -> store.select(id); reload() }, onAdd = { importing = true },
-                                onEdit = { p -> if (state.clientId == p.id && busy) notify(appText(R.string.client_disconnect_first)) else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { delete = it },
+                                onEdit = { p -> if (p.subscriptionId != null) { tab = 2; notify(appText(R.string.multilink_managed_hint)) } else if (state.clientId == p.id && busy) notify(appText(R.string.client_disconnect_first)) else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { p -> if (p.subscriptionId != null) deleteSubscription = subscriptions.firstOrNull { it.id == p.subscriptionId } else delete = p },
                                 onExport = { p -> exported = p.config; export.launch("vbridge-client.json") })
+                            2 -> MultiLinksScreen(subscriptions, profiles, subscriptionBusy, subscriptionErrors,
+                                onAdd = { importing = true }, onRefresh = { record ->
+                                    if (subscriptionBusy == null) {
+                                        subscriptionBusy = record.id
+                                        scope.launch {
+                                            try {
+                                                SubscriptionClient.update(store, record.url, record.etag, record.id)
+                                                reload(); subscriptionErrors = subscriptionErrors - record.id
+                                                notify(appText(R.string.multilink_updated))
+                                            } catch (e: Exception) {
+                                                if (e is CancellationException) throw e
+                                                subscriptionErrors = subscriptionErrors + (record.id to SubscriptionClient.message(e))
+                                            } finally { subscriptionBusy = null }
+                                        }
+                                    }
+                                }, onRemove = { deleteSubscription = it }, onCopy = { url ->
+                                    val clip = ClipData.newPlainText("Multi-Link", url)
+                                    clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                                    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                                })
                             else -> LogsScreen(logs, onClear = ConnectorState::clearLogs, onExport = {
                                 val snapshot = logs.toList()
                                 scope.launch {
@@ -269,7 +322,7 @@ class MainActivity : ComponentActivity() {
                 val clipboard = getSystemService(android.content.ClipboardManager::class.java)
                 Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(appText(R.string.client_add), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text(appText(R.string.client_import_hint), color = colors.onSurfaceVariant)
+                    Text(appText(R.string.multilink_import_hint), color = colors.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ImportOption(appText(R.string.qr_code), Icons.Rounded.QrCodeScanner, Modifier.weight(1f)) { qr.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt(appText(R.string.qr_scan_prompt))) }
                         ImportOption(appText(R.string.import_file), Icons.Rounded.UploadFile, Modifier.weight(1f)) { file.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
@@ -278,7 +331,7 @@ class MainActivity : ComponentActivity() {
                         shape = RoundedCornerShape(16.dp), minLines = 2, maxLines = 4)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = { raw = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.take(65536).orEmpty() }) { Icon(Icons.Rounded.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(appText(R.string.paste)) }
-                        Button(onClick = { importText(raw) }, enabled = raw.isNotBlank()) { Text(appText(R.string.continue_action)); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp)) }
+                        Button(onClick = { importText(raw) }, enabled = raw.isNotBlank() && subscriptionBusy == null) { Text(appText(R.string.continue_action)); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp)) }
                     }
                     HorizontalDivider()
                     TextButton(onClick = { editId = null; editor = JSONObject().put("name", appText(R.string.client_default_name)).put("port", 46000).put("workers", 20); importing = false }) { Text(appText(R.string.client_add_manual)) }
@@ -293,6 +346,16 @@ class MainActivity : ComponentActivity() {
             delete?.let { p -> AlertDialog(onDismissRequest = { delete = null }, title = { Text(appText(R.string.client_delete_title)) }, text = { Text(appText(R.string.client_delete_message, p.name)) },
                 confirmButton = { TextButton(onClick = { if (state.clientId == p.id && busy) stop(); store.delete(p.id); reload(); delete = null }) { Text(appText(R.string.delete_action)) } },
                 dismissButton = { TextButton(onClick = { delete = null }) { Text(appText(R.string.cancel_action)) } }) }
+            deleteSubscription?.let { record ->
+                AlertDialog(onDismissRequest = { deleteSubscription = null },
+                    title = { Text(appText(R.string.multilink_remove_title)) }, text = { Text(appText(R.string.multilink_remove_message)) },
+                    confirmButton = { TextButton(onClick = {
+                        runCatching { store.removeSubscription(record.id); reload(); subscriptionErrors = subscriptionErrors - record.id }
+                            .onFailure { notify(appText(R.string.client_save_failed)) }
+                        deleteSubscription = null
+                    }) { Text(appText(R.string.delete_action)) } },
+                    dismissButton = { TextButton(onClick = { deleteSubscription = null }) { Text(appText(R.string.cancel_action)) } })
+            }
             if (settings) ModalBottomSheet(onDismissRequest = { settings = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.surface) {
                 Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(appText(R.string.settings_title), fontSize = 26.sp, fontWeight = FontWeight.Bold)

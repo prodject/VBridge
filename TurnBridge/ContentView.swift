@@ -426,6 +426,8 @@ struct ContentView: View {
     @AppStorage("tetherProxyPort") private var tetherProxyPort = 9000
     @State private var vpnStatus: NEVPNStatus = .disconnected
     @StateObject private var store = ProfileStore()
+    @StateObject private var clientSubscriptions = ClientSubscriptionController()
+    @State private var showClientSubscriptions = false
 
     @State private var showImportModal = false
     @State private var showNearbyShare = false
@@ -534,6 +536,19 @@ struct ContentView: View {
                         handleSplitTunnelSettingsCommit()
                     }
                 }
+            }
+            .sheet(isPresented: $showClientSubscriptions) {
+                NavigationStack {
+                    ClientSubscriptionsView(store: store, controller: clientSubscriptions)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { showClientSubscriptions = false }
+                            }
+                        }
+                }
+            }
+            .task {
+                await clientSubscriptions.refreshAtLaunch(in: store, validate: ClientSubscriptionValidation.validate)
             }
             .sheet(isPresented: $showDeploySheet) {
                 NavigationStack {
@@ -810,6 +825,13 @@ struct ContentView: View {
 
     @ViewBuilder
     private var profilePickerSection: some View {
+        if let error = store.persistenceError {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(error).font(.footnote).foregroundStyle(.orange)
+                Button("Retry Secure Storage") { store.reload() }
+            }
+            .padding(.horizontal, 16)
+        }
         if !store.profiles.isEmpty {
             profilePicker
                 .disabled(vpnStatus != .disconnected)
@@ -964,7 +986,7 @@ struct ContentView: View {
                     .foregroundColor(toolbarForegroundColor())
             }
 
-            NavigationLink(destination: GlobalSettingsView()) {
+            NavigationLink(destination: GlobalSettingsView(profileStore: store, subscriptionController: clientSubscriptions)) {
                 Image(systemName: "gearshape.fill")
                     .font(.title3)
                     .foregroundColor(toolbarForegroundColor())
@@ -974,17 +996,18 @@ struct ContentView: View {
     
     private var profilePicker: some View {
         Menu {
-            ForEach(store.profiles) { profile in
-                Button(action: {
-                    store.selectedProfileID = profile.id
-                    store.save()
-                }) {
-                    if profile.id == store.selectedProfileID {
-                        Label(profile.name, systemImage: "checkmark")
-                    } else {
-                        Text(profile.name)
+            ForEach(store.profiles.filter { $0.subId == nil }) { profile in
+                profileMenuRow(profile)
+            }
+            ForEach(store.subscriptions) { subscription in
+                Section(subscription.name) {
+                    ForEach(store.profiles.filter { $0.subId == subscription.id }) { profile in
+                        profileMenuRow(profile)
                     }
                 }
+            }
+            Button { showClientSubscriptions = true } label: {
+                Label("Multi-Links", systemImage: "link")
             }
             Divider()
             Button { showNearbyShare = true } label: { Label("VBridge Share", systemImage: "antenna.radiowaves.left.and.right") }
@@ -992,6 +1015,9 @@ struct ContentView: View {
             HStack {
                 Text(store.selectedProfile?.name ?? "Select Profile")
                     .font(.system(size: 16, weight: .medium, design: .rounded))
+                if store.selectedProfile?.subId != nil {
+                    Image(systemName: "link").accessibilityLabel("Multi-Link")
+                }
                 Spacer()
                 Image(systemName: "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
@@ -1004,6 +1030,21 @@ struct ContentView: View {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.22) : Color.secondary.opacity(0.4), lineWidth: 1)
             )
+        }
+    }
+
+    private func profileMenuRow(_ profile: VPNProfile) -> some View {
+        Button {
+            store.selectedProfileID = profile.id
+            store.save()
+        } label: {
+            if profile.id == store.selectedProfileID {
+                Label(profile.name, systemImage: "checkmark")
+            } else if profile.subId != nil {
+                Label(profile.name, systemImage: "link")
+            } else {
+                Text(profile.name)
+            }
         }
     }
 
@@ -1041,6 +1082,19 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(Color.blue)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                }
+
+                Button {
+                    withAnimation { showImportModal = false }
+                    showClientSubscriptions = true
+                } label: {
+                    Label("Multi-Link URL", systemImage: "link")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color.teal)
                         .foregroundColor(.white)
                         .cornerRadius(12)
                 }
@@ -2239,7 +2293,9 @@ struct ContentView: View {
             } else {
                 importedProfile = profile(fromWDTT: try ConfigParser.parseWDTT(from: raw), fallbackName: "WDTT")
             }
-            store.addProfile(importedProfile)
+            guard store.addProfile(importedProfile) else {
+                throw ClientSubscriptionFailure(code: "storage", message: store.persistenceError ?? "Unable to save profile.")
+            }
             SharedLogger.info("Profile \"\(store.selectedProfile?.name ?? "")\" imported from URL")
             showAlert(title: "Success", message: "Profile \"\(store.selectedProfile?.name ?? "")\" imported.")
         } catch {
@@ -3241,6 +3297,15 @@ struct ContentView: View {
         SharedLogger.debug("Parsing imported config (\(text.count) chars)")
         do {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["http", "https"].contains(URLComponents(string: trimmed)?.scheme?.lowercased() ?? "") {
+                withAnimation { showImportModal = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { showClientSubscriptions = true }
+                Task {
+                    do { try await clientSubscriptions.importURL(trimmed, into: store, validate: ClientSubscriptionValidation.validate) }
+                    catch { /* Import errors are presented by the multi-link sheet. */ }
+                }
+                return
+            }
             if trimmed.lowercased().hasPrefix(ConfigParser.deploySettingsScheme) {
                 try applyDeploySettings(try ConfigParser.parseDeploySettings(from: trimmed))
                 SharedLogger.info("Server deploy settings imported")
@@ -3342,6 +3407,10 @@ struct ContentView: View {
             }
 
             let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["http", "https"].contains(URLComponents(string: trimmed)?.scheme?.lowercased() ?? "") {
+                importConfigurationText(trimmed)
+                return
+            }
             if trimmed.lowercased().hasPrefix(ConfigParser.csqttScheme) {
                 let profile = try profile(fromCSQTT: try ConfigParser.parseCSQTT(from: trimmed), fallbackName: uniqueProfileName(from: url.deletingPathExtension().lastPathComponent))
                 store.addProfile(profile)
@@ -3391,39 +3460,7 @@ struct ContentView: View {
     }
 
     private func profile(fromTurnConfig config: TurnConfigImport, fallbackName: String) -> VPNProfile {
-        let mode: VPNTransportMode = config.mode?.lowercased() == "csqtt"
-            ? .csqtt : (VPNTransportMode(rawValue: config.mode ?? "") ?? .wg)
-        return VPNProfile(
-            name: config.name ?? fallbackName,
-            transportMode: mode,
-            vkLink: config.turn,
-            useDION: config.useDION ?? false,
-            peerAddr: config.peer,
-            listenAddr: config.listen,
-            nValue: config.n > 0 ? config.n : 30,
-            credsGroupSize: max(config.credsGroupSize ?? config.streamsPerCred ?? 12, 1),
-            wgQuickConfig: config.wg,
-            turnHost: config.turnHost ?? "",
-            turnPort: config.turnPort ?? "",
-            useUdp: config.udp ?? false,
-            wrapKeyHex: config.wrapKeyHex ?? "",
-            wdttPassword: config.wdttPassword ?? "",
-            wdttClientKey: config.wdttClientKey ?? "",
-            wdttServerKey: config.wdttServerKey ?? "",
-            wdttFingerprint: config.wdttFingerprint ?? "auto",
-            wdttClientIDMode: config.wdttClientIDMode ?? "default",
-            wdttUseVKCallsPreflight: config.wdttUseVKCallsPreflight ?? true,
-            wdttTunnelMTU: config.wdttTunnelMTU,
-            dnsMode: VPNDNSMode(rawValue: config.dnsMode ?? "") ?? .server,
-            dnsPrimary: config.dnsPrimary ?? "",
-            dnsSecondary: config.dnsSecondary ?? "",
-            csqttPassword: config.csqttPassword ?? "",
-            csqttWebPort: config.csqttWebPort,
-            csqttClientTag: config.csqttClientTag ?? "",
-            csqttDeviceID: config.csqttDeviceID ?? "",
-            csqttExtraThreads: max(config.csqttExtraThreads ?? 0, 0),
-            csqttUseMasking: config.csqttUseMasking ?? true
-        )
+        ProfileImportMapping.turn(config, fallbackName: fallbackName)
     }
 
     private func profile(fromWDTT config: WDTTConfigImport, fallbackName: String) -> VPNProfile {

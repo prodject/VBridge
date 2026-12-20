@@ -57,26 +57,43 @@ enum DIONAuthorizationStore {
     }
 }
 
-@MainActor final class MacStore: ObservableObject {
-    @Published private(set) var profiles: [VPNProfile] = []
-    @Published var selected: UUID? { didSet { UserDefaults.standard.set(selected?.uuidString, forKey: "selectedProfileID") } }
-    @Published var error: String?
-    var current: VPNProfile? { profiles.first { $0.id == selected } }
-    init() {
-        do {
-            if let data = try MacKeychain.read("profiles") {
-                profiles = try JSONDecoder().decode([VPNProfile].self, from: data)
-            } else if let legacy = UserDefaults.standard.data(forKey: "vpnProfiles") {
-                // Preserve the Catalyst bundle identity; migrate only after a successful Keychain write.
-                profiles = try JSONDecoder().decode([VPNProfile].self, from: legacy)
-                try persist()
-                UserDefaults.standard.removeObject(forKey: "vpnProfiles")
-            }
-            selected = UserDefaults.standard.string(forKey: "selectedProfileID").flatMap(UUID.init(uuidString:))
-            if !profiles.contains(where: { $0.id == selected }) { selected = profiles.first?.id }
-        } catch { self.error = error.localizedDescription }
+/// Migrate the old Mac-only secure profile item directly to the atomic library,
+/// without an intermediate plaintext preferences copy.
+private struct MacLibraryVault: ProfileLibraryVault {
+    private let canonical = ProfileLibraryKeychain()
+    func read() throws -> Data? {
+        if let data = try canonical.read() { return data }
+        guard let old = try MacKeychain.read("profiles") else { return nil }
+        let profiles = try JSONDecoder().decode([VPNProfile].self, from: old)
+        let selected = UserDefaults.standard.string(forKey: "selectedProfileID").flatMap(UUID.init(uuidString:))
+        let state = ProfileLibraryState(profiles: profiles, selectedProfileID: profiles.contains { $0.id == selected } ? selected : profiles.first?.id)
+        let data = try JSONEncoder().encode(state)
+        try canonical.write(data)
+        _ = MacKeychain.remove("profiles")
+        return data
     }
-    private func persist() throws { try MacKeychain.write(JSONEncoder().encode(profiles), account: "profiles") }
+    func write(_ data: Data) throws { try canonical.write(data) }
+}
+
+@MainActor final class MacStore: ObservableObject {
+    let library = ProfileStore(repository: ProfileLibraryRepository(vault: MacLibraryVault()))
+    let subscriptions = ClientSubscriptionController()
+    private var observation: AnyCancellable?
+    @Published var error: String?
+    var profiles: [VPNProfile] { library.profiles }
+    var selected: UUID? {
+        get { library.selectedProfileID }
+        set {
+            library.selectedProfileID = newValue
+            library.save()
+            if let message = library.persistenceError { error = message }
+        }
+    }
+    var current: VPNProfile? { library.selectedProfile }
+    init() {
+        error = library.persistenceError
+        observation = library.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
     func save(_ profile: VPNProfile) throws {
         guard !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw failure("Enter a profile name.") }
         guard let endpoint = URLComponents(string: "//" + profile.peerAddr), endpoint.host?.isEmpty == false,
@@ -89,18 +106,21 @@ enum DIONAuthorizationStore {
                 throw failure("The SRTP profile needs a WireGuard address and exactly one peer.")
             }
         }
-        let old = profiles
-        profiles.removeAll { $0.id == profile.id }; profiles.append(profile)
-        do { try persist(); selected = profile.id } catch { profiles = old; throw error }
+        var state = library.library
+        state.profiles.removeAll { $0.id == profile.id }
+        state.profiles.append(profile)
+        state.selectedProfileID = profile.id
+        try library.commit(state)
     }
     func remove(_ id: UUID) throws {
-        let old = profiles
-        profiles.removeAll { $0.id == id }
-        do { try persist() } catch { profiles = old; throw error }
-        CSQTTTokenStore.delete(for: id)
-        if selected == id { selected = profiles.first?.id }
+        library.deleteProfile(id)
+        if let message = library.persistenceError { throw failure(message) }
     }
-    func importText(_ text: String) throws {
+    func importText(_ text: String) async throws {
+        if ["http", "https"].contains(URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme?.lowercased() ?? "") {
+            try await subscriptions.importURL(text, into: library, validate: ClientSubscriptionValidation.validate)
+            return
+        }
         guard text.utf8.count <= 65536 else { throw failure("Profile is too large (maximum 64 KB).") }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile: VPNProfile
@@ -129,6 +149,10 @@ enum DIONAuthorizationStore {
                 csqttPassword: c.csqttPassword ?? "", csqttWebPort: c.csqttWebPort, csqttClientTag: c.csqttClientTag ?? "",
                 csqttDeviceID: c.csqttDeviceID ?? "", csqttExtraThreads: c.csqttExtraThreads ?? 0, csqttUseMasking: c.csqttUseMasking ?? true)
         }
-        try save(profile)
+        try Task.checkCancellation()
+        var independent = profile
+        independent.subId = nil
+        independent.subEntryId = nil
+        try save(independent)
     }
 }

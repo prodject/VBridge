@@ -77,7 +77,7 @@ class ConnectorSmokeTest {
 
     @Test fun realNativeParserAndEncryptedStoreRoundTrip() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val store = ClientStore(context)
+        val store = ClientStore.get(context)
         val json = Mobile.importProfile("""{"name":"Тестовый клиент","host":"vpn.example.com","port":46000,"password":"private-test-password","hashes":["abcdefghijklmnop"],"workers":20}""")
         val previousSelection = store.selectedId()
         val id = store.save(json)

@@ -18,7 +18,7 @@ class VpnNotificationDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveVpn") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNull("VPN consent must already be granted", VpnService.prepare(context))
-        val id = ClientStore(context).selectedId()
+        val id = ClientStore.get(context).selectedId()
         assertTrue("Select a working client on the device first", id.isNotBlank())
         val manager = context.getSystemService(NotificationManager::class.java)
         fun awaitState(description: String, timeout: Long = 105_000, matches: () -> Boolean) {

@@ -28,6 +28,7 @@ enum CSQTTTokenStore {
     }
 
     static func load(for id: UUID) throws -> String? {
+        if let token = try subscriptionToken(for: id) { return token }
         var request = query(id)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -41,6 +42,28 @@ enum CSQTTTokenStore {
             ])
         }
         return token
+    }
+
+    /// Subscription tokens are committed together with their profiles. Keep
+    /// this reader schema-light so existing standalone importers need no UI or
+    /// profile-library dependency. Regular profile tokens retain their old item.
+    private static func subscriptionToken(for id: UUID) throws -> String? {
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.prodject.vbridge.profile-library",
+            kSecAttrAccount as String: "state.v1",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tokens = object["tokens"] as? [String: String] else {
+            throw NSError(domain: service, code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Unable to read saved subscription credentials."])
+        }
+        return tokens[id.uuidString]
     }
 
     static func delete(for id: UUID) {

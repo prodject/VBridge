@@ -16,6 +16,10 @@ import SwiftUI
         if !hideDock { NSApp.activate(ignoringOtherApps: true) }
         MacWorkspace.shared.engine.startMonitoring()
         MacWorkspace.shared.updates.start()
+        Task {
+            let store = MacWorkspace.shared.store
+            await store.subscriptions.refreshAtLaunch(in: store.library, validate: ClientSubscriptionValidation.validate)
+        }
         if CommandLine.arguments.contains("--vbridge-updated") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 let prompt = NSAlert()
@@ -70,14 +74,14 @@ import SwiftUI
             MacRootView(store: workspace.store, engine: workspace.engine)
                 .frame(minWidth: 780, minHeight: 520)
                 .onOpenURL { url in
-                    do {
+                    Task { do {
                         if url.isFileURL {
                             let scoped = url.startAccessingSecurityScopedResource()
                             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                             guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 65537) <= 65536 else { throw failure("Maximum profile size is 64 KB.") }
-                            try workspace.store.importText(String(contentsOf: url, encoding: .utf8))
-                        } else { try workspace.store.importText(url.absoluteString) }
-                    } catch { workspace.store.error = error.localizedDescription }
+                            try await workspace.store.importText(String(contentsOf: url, encoding: .utf8))
+                        } else { try await workspace.store.importText(url.absoluteString) }
+                    } catch { workspace.store.error = error.localizedDescription } }
                 }
         }
         .defaultSize(width: 1100, height: 760)

@@ -1068,6 +1068,14 @@ private struct SplitTunnelRuleListView: View {
 }
 
 struct GlobalSettingsView: View {
+    private var profileStore: ProfileStore?
+    private var subscriptionController: ClientSubscriptionController?
+
+    init(profileStore: ProfileStore? = nil, subscriptionController: ClientSubscriptionController? = nil) {
+        self.profileStore = profileStore
+        self.subscriptionController = subscriptionController
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(BypassTunnelPreference.key, store: BypassTunnelPreference.defaults) private var bypassVPNTunnel = false
     @State private var changingBypass = false
@@ -1119,6 +1127,11 @@ struct GlobalSettingsView: View {
             }
 
             Section {
+                if let profileStore, let subscriptionController {
+                    NavigationLink(destination: ClientSubscriptionsView(store: profileStore, controller: subscriptionController)) {
+                        Label("Multi-Links", systemImage: "link")
+                    }
+                }
                 NavigationLink(destination: ServerAdminView()) {
                     Label("Server", systemImage: "server.rack")
                 }

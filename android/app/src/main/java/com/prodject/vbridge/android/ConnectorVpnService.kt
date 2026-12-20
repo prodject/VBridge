@@ -63,7 +63,7 @@ class ConnectorVpnService : VpnService() {
         fun publish(state: VpnState) { if (generation.get() == request) ConnectorState.state.value = state }
         try {
             currentCoroutineContext().ensureActive()
-            val store = ClientStore(this)
+            val store = ClientStore.get(this)
             val profile = store.profiles().firstOrNull { it.id == id } ?: error(appText(R.string.vpn_select_client))
             if (profile.usesDION) {
                 check(store.dion().isNotBlank()) { appText(R.string.vpn_dion_sign_in) }

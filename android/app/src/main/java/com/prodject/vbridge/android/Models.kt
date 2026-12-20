@@ -17,6 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal data class ClientProfile(val id: String, val config: String) {
     private val json get() = JSONObject(config)
+    val subscriptionId get() = json.optString("subId").takeIf { it.isNotBlank() }
+    val subscriptionName get() = json.optString("subName")
     val name get() = json.optString("name", appText(R.string.client_default_name))
     val host get() = json.optString("host")
     val port get() = json.optInt("port")
@@ -29,7 +31,13 @@ internal data class ClientProfile(val id: String, val config: String) {
 
 /** Profile secrets, VK cookies and DION account tokens are encrypted with an
  * Android Keystore key. Nothing is written to external storage or backup. */
-internal class ClientStore(context: Context) {
+internal class ClientStore private constructor(context: Context) {
+    companion object {
+        @Volatile private var instance: ClientStore? = null
+        fun get(context: Context): ClientStore = instance ?: synchronized(this) {
+            instance ?: ClientStore(context.applicationContext).also { instance = it }
+        }
+    }
     private val preferences = context.getSharedPreferences("connector-private", Context.MODE_PRIVATE)
     private val alias = "vbridge.connector.profiles.v1"
     private fun key(): SecretKey {
@@ -60,16 +68,32 @@ internal class ClientStore(context: Context) {
     }
     @Synchronized fun save(config: String, id: String = UUID.randomUUID().toString()): String {
         val vault = read()
-        val clients = profiles().filterNot { it.id == id } + ClientProfile(id, config)
+        val previous = profiles().firstOrNull { it.id == id }
+        val updated = JSONObject(config)
+        if (previous?.subscriptionId != null) {
+            val old = JSONObject(previous.config)
+            for (field in listOf("subId", "subEntryId", "subName")) updated.put(field, old.optString(field))
+        } else { updated.remove("subId"); updated.remove("subEntryId"); updated.remove("subName") }
+        val clients = profiles().filterNot { it.id == id } + ClientProfile(id, updated.toString())
         vault.put("clients", JSONArray().apply { clients.forEach { put(it.withId()) } })
         vault.put("selected", id); write(vault); return id
     }
     @Synchronized fun delete(id: String) {
-        val vault = read(); val remaining = profiles().filterNot { it.id == id }
+        val vault = read()
+        val previous = profiles().firstOrNull { it.id == id }
+        previous?.subscriptionId?.let { subId ->
+            (vault.optJSONArray("subscriptions") ?: JSONArray()).objects().firstOrNull { it.optString("id") == subId }?.remove("etag")
+        }
+        val remaining = profiles().filterNot { it.id == id }
         vault.put("clients", JSONArray().apply { remaining.forEach { put(it.withId()) } })
         if (vault.optString("selected") == id) vault.put("selected", remaining.firstOrNull()?.id ?: "")
         write(vault)
     }
+    @Synchronized fun subscriptions(): List<ClientSubscriptionRecord> = SubscriptionState.records(read())
+    @Synchronized fun applySubscription(result: JSONObject, imported: JSONObject?, expectedId: String? = null) {
+        write(SubscriptionState.apply(read(), result, imported, expectedId))
+    }
+    @Synchronized fun removeSubscription(id: String) { write(SubscriptionState.remove(read(), id)) }
     @Synchronized fun selectedId(): String = read().optString("selected")
     @Synchronized fun select(id: String) { write(read().put("selected", id)) }
     @Synchronized fun cookie(): String = read().optString("vkCookie")

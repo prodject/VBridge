@@ -81,6 +81,55 @@ Blocking SSH calls have bounded timeouts. Leaving a screen does not immediately
 interrupt an already running remote mutation; reload the remote catalog to
 reconcile its outcome. Client-side subscription import/sync is the next stage.
 
+## Client import and synchronization (iOS)
+
+Paste or scan any HTTP(S) subscription URL, import a text file containing it,
+or use Add Configuration → Multi-Link URL / Settings → Multi-Links. Imported
+servers appear as a group in the existing profile picker, with a Multi-Link icon.
+The client management page shows the URL, server list/count, expiry, server update
+and last successful sync, with manual refresh and local subscription removal.
+Availability probes and automatic best-server selection remain a separate stage.
+
+The shared Go `pkg/subscription` validates version 1, JSON/base64, entry identities,
+protocols, endpoint overrides and disabled entries, and bounds response sizes and
+redirects. Downloads use a 20-second timeout, revalidate with ETags and carry no
+capability-bearing referrer through redirects. HTTPS certificates are verified;
+HTTPS-to-HTTP redirects are refused. HTTP compatibility uses the Go transport,
+without weakening Apple's App Transport Security policy globally. Errors omit
+URLs, tokens and response bodies. Both `/sub/<token>` and legacy/static `.json`
+URLs use the same path; arbitrary HTTP(S) paths and query parameters also work.
+
+Every entry is mapped using the existing native link parser before committing.
+DION is authoritative, CSQTT hashes never become VK calls, an entry's `peer`
+overrides the embedded endpoint, and the WireGuardKit parser checks SRTP config
+structure. Optional `subId`/`subEntryId` fields preserve profile UUIDs on refresh.
+Manual and other subscriptions' profiles are untouched. Successful empty lists
+remove only that subscription's profiles. Download, schema, entry, 404/410 and
+storage failures preserve the previous complete state. A 304 updates only sync
+metadata; an incomplete local cache must first receive a full response.
+
+`ProfileLibraryRepository` atomically stores profiles, subscription metadata and
+capability URLs, selection, and CSQTT link tokens in one device-local Keychain
+item. Existing profile preferences migrate only after a successful secure write;
+failed/corrupt reads cannot reset the library. Only the nonsecret selected UUID
+is mirrored to defaults for existing routing helpers. Subscription tokens require
+no sidecar writes/rollback; the token reader supports the atomic library and old
+standalone token items. Single-profile sharing/import detaches subscription
+ownership rather than copying the source device's group.
+
+The launch refresh runs asynchronously once per controller lifetime, leaves
+cached profiles usable, and reports failures only in the management page. It
+does not reconnect the VPN. Manual refresh uses the same transaction plan. A
+late refresh cannot resurrect a subscription removed while downloading.
+
+macOS uses the shared secure repository, transaction planner and fetch bridge
+in its native Multi-Link page. Its Servers page includes VPS management,
+deployment, client management and subscription publishing/editing/revocation.
+Android uses `FetchSubscription` and `ImportSubscription` in its Go mobile API
+and a native Material 3 Multi-Link page with encrypted atomic persistence,
+refresh, removal and grouped profiles. Both clients preserve cached profiles
+when a refresh fails and never restart an active tunnel automatically.
+
 ## Platform boundaries for subsequent stages
 
 - `TurnBridge/MultiLinkDraft.swift`: Foundation-only authoring model/repository.
@@ -111,10 +160,8 @@ reconcile its outcome. Client-side subscription import/sync is the next stage.
 
 ## Next steps
 
-1. Client-side subscription import/sync with functional compatibility vectors for
-   iOS/macOS/Android; keep existing profiles on failed/expired/revoked downloads.
-2. Availability measurements and automatic selection before connecting.
-3. A shared cross-VPS assignment registry if global concurrent exclusivity is
+1. Availability measurements and automatic selection before connecting.
+2. A shared cross-VPS assignment registry if global concurrent exclusivity is
    required across independent publishing hosts.
 
 ## Verification
@@ -137,3 +184,18 @@ reconcile its outcome. Client-side subscription import/sync is the next stage.
   both directions, verify old URLs, restart the service, revoke legacy URLs,
   and verify public reachability. Local tests use temporary stores, mocked
   systemd calls and loopback HTTP; they do not prove live VPS interoperability.
+
+Client checks added to CI:
+
+- `go test -race ./pkg/subscription`: formats, fallback IDs, DION defaults,
+  malformed/partial payloads, limits, HTTP errors/expiry/304, URL normalization,
+  TLS trust and redirect referrer redaction.
+- `sh script/test_client_subscriptions.sh`: real native link vectors, profile
+  UUID/selection stability, storage migration/failure rollback, atomic token
+  mapping, invalid/empty payloads, quiet errors, cache invalidation and deletion
+  during a pending refresh. Uses injected vault/network/token cleanup only.
+- Android `go test -race ./mobile`: shared import vectors, DION/hash handling,
+  token retention, IPv6/peer priority and whole-response failure.
+
+Live acceptance still needs an iPhone/Xcode build and a real compatible publisher,
+including cold launch, cached 404/410/offline use and updates while a VPN is active.

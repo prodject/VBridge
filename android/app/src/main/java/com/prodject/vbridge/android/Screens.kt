@@ -145,15 +145,19 @@ import java.util.Locale
                         Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(colors.secondaryContainer), contentAlignment = Alignment.Center) { Icon(if (active) Icons.Rounded.VerifiedUser else Icons.Rounded.Dns, null, tint = colors.primary) }
                         Column(Modifier.weight(1f)) {
                             Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (p.subscriptionId != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.Link, null, Modifier.size(11.dp), tint = colors.primary)
+                                Text(p.subscriptionName.ifBlank { appText(R.string.multilinks_title) }, fontSize = 10.sp, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             Text(p.endpoint, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(if (active) appText(R.string.client_connected_mode, p.mode) else appText(R.string.client_mode_workers, p.mode, p.workers), fontSize = 10.sp, color = colors.primary, modifier = Modifier.padding(top = 5.dp))
                         }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, appText(R.string.client_actions, p.name)) }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text(appText(R.string.edit_action)) }, onClick = { menu = false; onEdit(p) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
+                                DropdownMenuItem(text = { Text(appText(if (p.subscriptionId != null) R.string.multilink_manage else R.string.edit_action)) }, onClick = { menu = false; onEdit(p) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
                                 DropdownMenuItem(text = { Text(appText(R.string.export_json)) }, onClick = { menu = false; onExport(p) }, leadingIcon = { Icon(Icons.Rounded.IosShare, null) })
-                                DropdownMenuItem(text = { Text(appText(R.string.delete_action)) }, onClick = { menu = false; onDelete(p) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) })
+                                DropdownMenuItem(text = { Text(appText(if (p.subscriptionId != null) R.string.multilink_remove else R.string.delete_action)) }, onClick = { menu = false; onDelete(p) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) })
                             }
                         }
                     }
