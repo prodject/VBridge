@@ -90,12 +90,29 @@ internal class ClientStore private constructor(context: Context) {
         write(vault)
     }
     @Synchronized fun subscriptions(): List<ClientSubscriptionRecord> = SubscriptionState.records(read())
+    @Synchronized fun automaticSubscriptions(): Set<String> {
+        val ids = read().optJSONArray("automaticSubscriptions") ?: return emptySet()
+        return (0 until ids.length()).map { ids.getString(it) }.toSet()
+    }
+    @Synchronized fun isAutomatic(id: String): Boolean = id in automaticSubscriptions()
+    @Synchronized fun setAutomatic(id: String, enabled: Boolean) {
+        val vault = read()
+        val ids = automaticSubscriptions().toMutableSet()
+        if (enabled) ids.add(id) else ids.remove(id)
+        write(vault.put("automaticSubscriptions", JSONArray(ids.sorted())))
+    }
     @Synchronized fun applySubscription(result: JSONObject, imported: JSONObject?, expectedId: String? = null) {
         write(SubscriptionState.apply(read(), result, imported, expectedId))
     }
     @Synchronized fun removeSubscription(id: String) { write(SubscriptionState.remove(read(), id)) }
     @Synchronized fun selectedId(): String = read().optString("selected")
     @Synchronized fun select(id: String) { write(read().put("selected", id)) }
+    @Synchronized fun selectManual(id: String) {
+        val profile = profiles().firstOrNull { it.id == id } ?: error(appText(R.string.vpn_select_client))
+        val vault = read().put("selected", id)
+        vault.put("automaticSubscriptions", JSONArray(automaticSubscriptions().filterNot { it == profile.subscriptionId }))
+        write(vault)
+    }
     @Synchronized fun cookie(): String = read().optString("vkCookie")
     @Synchronized fun setCookie(value: String) { write(read().put("vkCookie", value)) }
     @Synchronized fun dion(): String = read().optString("dionAuthorization")

@@ -78,6 +78,7 @@ private struct MacLibraryVault: ProfileLibraryVault {
 @MainActor final class MacStore: ObservableObject {
     let library = ProfileStore(repository: ProfileLibraryRepository(vault: MacLibraryVault()))
     let subscriptions = ClientSubscriptionController()
+    let multiLinkSelection = MultiLinkSelectionController()
     private var observation: AnyCancellable?
     @Published var error: String?
     var profiles: [VPNProfile] { library.profiles }

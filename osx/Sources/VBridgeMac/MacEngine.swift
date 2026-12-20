@@ -44,6 +44,7 @@ struct MacHelperClient {
     private var operation: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
     private var generation = UUID()
+    var resolveProfile: ((VPNProfile) async throws -> VPNProfile)?
     var busy: Bool { phase == .connecting || phase == .disconnecting }
     var active: Bool { phase != .disconnected }
 
@@ -97,6 +98,8 @@ struct MacHelperClient {
         phase = .connecting; error = nil
         operation = Task {
             do {
+                let profile = try await resolveProfile?(profile) ?? profile
+                try Task.checkCancellation()
                 let prepared = try await CSQTTConnectionPreparation.prepare(profile,
                     loadToken: { try CSQTTTokenStore.load(for: $0) }, createCall: { try await VKCallsStartAPI.createCall(accessToken: $0) })
                 try Task.checkCancellation()

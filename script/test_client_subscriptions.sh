@@ -16,6 +16,7 @@ swiftc "$project_root/TurnBridge/VPNProfile.swift" \
     "$project_root/TurnBridge/ProfileImportMapping.swift" \
     "$project_root/TurnBridge/ClientSubscriptionSync.swift" \
     "$project_root/TurnBridge/ProfileStore.swift" \
+    "$project_root/TurnBridge/MultiLinkSelection.swift" \
     "$project_root/TurnBridge/ClientSubscriptionController.swift" \
     "$project_root/script/tests/ClientSubscriptionTests.swift" -o "$test_directory/tests"
 "$test_directory/tests" "$project_root/script/tests/csqtt_link_vectors.json"

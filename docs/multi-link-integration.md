@@ -79,7 +79,7 @@ not honor VBridge locks; coordinate simultaneous edits and reload on conflicts.
 
 Blocking SSH calls have bounded timeouts. Leaving a screen does not immediately
 interrupt an already running remote mutation; reload the remote catalog to
-reconcile its outcome. Client-side subscription import/sync is the next stage.
+reconcile its outcome.
 
 ## Client import and synchronization (iOS)
 
@@ -88,7 +88,8 @@ or use Add Configuration → Multi-Link URL / Settings → Multi-Links. Imported
 servers appear as a group in the existing profile picker, with a Multi-Link icon.
 The client management page shows the URL, server list/count, expiry, server update
 and last successful sync, with manual refresh and local subscription removal.
-Availability probes and automatic best-server selection remain a separate stage.
+The home-screen Multilink control adds server selection and automatic ranking,
+as described below; subscription management remains available separately.
 
 The shared Go `pkg/subscription` validates version 1, JSON/base64, entry identities,
 protocols, endpoint overrides and disabled entries, and bounds response sizes and
@@ -130,11 +131,44 @@ and a native Material 3 Multi-Link page with encrypted atomic persistence,
 refresh, removal and grouped profiles. Both clients preserve cached profiles
 when a refresh fails and never restart an active tunnel automatically.
 
-## Platform boundaries for subsequent stages
+## Server list and automatic selection (iOS, macOS, Android)
+
+The connection screen shows an additional **Multilink** control only when the
+selected profile belongs to a subscription. Its native popover/dropdown contains
+Auto-select, the subscription's server names (including publisher-supplied flags),
+protocol badges and measured latency, plus a refresh action. Ordinary profiles
+keep their existing connection interface. Subscription import, synchronization,
+management and direct profile selection remain available.
+
+`pkg/serverprobe` sends unprivileged ICMP echo requests to profile hosts without
+opening tunnels or transmitting credentials. DNS and IPv4/IPv6 probing have a
+bounded deadline, at most six hosts run concurrently, repeated hosts are measured
+once, and the complete request finishes within four seconds. Results distinguish
+an unanswered ping, unavailable ICMP and hosts not reached within the time budget;
+no fabricated latency is assigned. A ping measures host RTT, not authenticated
+SRTP/CSQTT service health or performance through TURN.
+
+Auto-select is remembered per subscription and resolves a destination before
+bootstrap. Only responding members of that same subscription are ranked; lowest
+RTT wins, ties retain the current server. If no host answers (ICMP may be blocked),
+the client attempts its current server. Manual server selection turns Auto-select
+off for that group. Apple clients reuse measurements for up to 30 seconds; opening
+the menu revalidates the profile/host list and explicit refresh forces a new probe.
+Android performs a fresh measurement on connection, including notification
+reconnects. Changing/removing profiles while a probe is running cannot select
+another subscription or recreate deleted data. Cancellation prevents bootstrap.
+
+Changing destinations and refreshing pings are disabled while connecting or
+connected. Auto-select never periodically switches a running tunnel. Existing
+cached profiles remain usable when ICMP is unavailable. The shared C/gomobile
+probe API allows both Apple clients and Android to use the same network behavior.
+
+## Platform boundaries
 
 - `TurnBridge/MultiLinkDraft.swift`: Foundation-only authoring model/repository.
   The macOS preparation script stages it alongside the other shared Swift models.
-  No iOS views are staged into the Mac application.
+  The shared `MultiLinkServerPicker` uses platform-native SwiftUI presentation;
+  iOS-specific administration views are not staged into the Mac application.
 - `TurnBridge/ServerAdminView.swift`: iOS presentation and navigation only. It
   contains no SSH commands, protocol parsing or publication implementation.
 - Client discovery lives in the common Go administration layer, exposed through
@@ -149,19 +183,18 @@ when a refresh fails and never restart an active tunnel automatically.
   behavior separately from the subscription wire format. A persisted draft holds
   only nonsecret client references. Publication fetches current configurations
   again, validates selections and checks known remote assignments.
-- Future client support belongs in a separate subscription model/parser and sync
-  layer. Android needs client operations only, not admin drafts or SSH access.
+- Client support uses a separate subscription model/parser and sync layer.
+  Android needs client operations only, not admin drafts or SSH access.
   Keep the version-1 JSON contract and compatibility vectors shared across Go,
   Swift and Android; do not use the draft persistence format as the wire format.
-- Add optional subscription/entry identifiers to profiles only when implementing
-  sync. Do not overload profile UUIDs, names or draft IDs with remote identity.
+- Profiles use optional subscription/entry identifiers for sync. Profile UUIDs,
+  names and draft IDs are independent of remote identity.
 - Keep SSH credentials and subscription capability URLs out of this draft model.
   Use the platform's secure storage when those features are introduced.
 
 ## Next steps
 
-1. Availability measurements and automatic selection before connecting.
-2. A shared cross-VPS assignment registry if global concurrent exclusivity is
+1. A shared cross-VPS assignment registry if global concurrent exclusivity is
    required across independent publishing hosts.
 
 ## Verification

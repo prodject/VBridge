@@ -8,7 +8,7 @@ The project is based on the repositories listed in the **Acknowledgments** secti
 
 ## Extended features:
 
-* **Multi-Link Server Administration:** Settings → Server → Multi-Link can host version-1 multi-links on a VPS, publish selected SRTP/CSQTT clients, manage compatible existing subscriptions, edit expiry/composition and revoke links while preserving their URLs. Server operations use the shared Go engine; the iOS client imports JSON/base64 subscription URLs, updates them at launch or manually, and retains cached profiles on failed, expired or revoked downloads. Native macOS/Android client UI adapters and best-server selection are subsequent stages. See [integration notes](docs/multi-link-integration.md).
+* **Multi-Link:** iOS, macOS and Android import JSON/base64 subscription URLs, refresh them at launch or manually, and retain cached profiles on download failures. A compact Multilink control on the connection screen appears only for managed profiles: choose a server with its protocol and measured ping, or enable automatic selection before connecting. iOS and macOS also manage VPS deployments, publish selected SRTP/CSQTT clients, edit compatible existing links and revoke subscriptions. See [integration notes](docs/multi-link-integration.md).
 
 * **Auto-Update Pipeline:** The app can check GitHub Releases and download the latest IPA directly.
 * **Manual Update Trigger:** Dedicated **Check update** action on the main screen.

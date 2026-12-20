@@ -44,7 +44,7 @@ jobs:
       - name: Test DION lifecycle, VK call quotas, DNS recovery and local profile sharing
         working-directory: wireguard-apple/Sources/WireGuardKitGo
         run: |
-          go test -race ./pkg/proxy ./pkg/nearby ./pkg/subscription
+          go test -race ./pkg/proxy ./pkg/nearby ./pkg/subscription ./pkg/serverprobe
           go test . -run 'TestDION|TestParseHashes|TestCSQTT|TestBootstrap|TestServerCatalog|TestSubscription' -count=1
       - name: Test Android connector lifecycle and protected relay sockets
         working-directory: android/core

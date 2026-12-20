@@ -278,4 +278,13 @@
     <string name="multilink_failed">Could not update the multi-link. Check the URL, connection and server. Saved profiles were kept.</string>
     <string name="multilink_manage">Manage multi-link</string>
     <string name="multilink_managed_hint">This profile updates with its multi-link. Manage the subscription to refresh or remove it.</string>
+    <string name="multilink_auto">Auto-select</string>
+    <string name="multilink_choose_server">Choose multi-link server</string>
+    <string name="multilink_selecting">Selecting the fastest server…</string>
+    <string name="multilink_latency">%1$d ms</string>
+    <string name="multilink_no_reply">No response</string>
+    <string name="multilink_ping_unavailable">Unavailable</string>
+    <string name="multilink_refresh_ping">Refresh latency</string>
+    <string name="multilink_disconnect_change">Disconnect to change server.</string>
+    <string name="multilink_ping_hint">Lowest latency before connecting. ICMP may be blocked; your selected server is kept if none reply.</string>
 </resources>

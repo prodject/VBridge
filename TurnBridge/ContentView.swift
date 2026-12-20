@@ -427,6 +427,8 @@ struct ContentView: View {
     @State private var vpnStatus: NEVPNStatus = .disconnected
     @StateObject private var store = ProfileStore()
     @StateObject private var clientSubscriptions = ClientSubscriptionController()
+    @StateObject private var multiLinkSelection = MultiLinkSelectionController()
+    @State private var multiLinkSelectionTask: Task<Void, Never>?
     @State private var showClientSubscriptions = false
 
     @State private var showImportModal = false
@@ -833,8 +835,13 @@ struct ContentView: View {
             .padding(.horizontal, 16)
         }
         if !store.profiles.isEmpty {
-            profilePicker
-                .disabled(vpnStatus != .disconnected)
+            VStack(spacing: 8) {
+                profilePicker.disabled(vpnStatus != .disconnected)
+                if store.selectedProfile?.subId != nil {
+                    Divider()
+                    MultiLinkServerPicker(store: store, selection: multiLinkSelection, locked: vpnStatus != .disconnected)
+                }
+            }
                 .padding(16)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
@@ -1037,6 +1044,7 @@ struct ContentView: View {
         Button {
             store.selectedProfileID = profile.id
             store.save()
+            if let subID = profile.subId, store.persistenceError == nil { multiLinkSelection.setAutomatic(false, for: subID) }
         } label: {
             if profile.id == store.selectedProfileID {
                 Label(profile.name, systemImage: "checkmark")
@@ -1229,6 +1237,9 @@ struct ContentView: View {
         if vpnStatus == .connected || vpnStatus == .connecting || vpnStatus == .reasserting {
             SharedLogger.info("User requested stop (status: \(vpnStatus.rawValue))")
             let wasPreparing = isPreparingTunnelStart
+            multiLinkSelectionTask?.cancel()
+            multiLinkSelectionTask = nil
+            multiLinkSelection.cancel()
             connectionPreparationTask?.cancel()
             connectionPreparationTask = nil
             connectionPreparationGate.cancel()
@@ -1268,6 +1279,32 @@ struct ContentView: View {
     }
 
     private func connectTunnel(using profile: VPNProfile, resetCaptchaRecoveryState: Bool) {
+        guard profile.subId != nil, multiLinkSelection.isAutomatic(profile.subId) else {
+            multiLinkSelection.cancel()
+            connectResolvedTunnel(using: profile, resetCaptchaRecoveryState: resetCaptchaRecoveryState)
+            return
+        }
+        multiLinkSelectionTask?.cancel()
+        vpnStatus = .connecting
+        isPreparingTunnelStart = true
+        connectionProgressText = "Selecting the fastest server…"
+        multiLinkSelectionTask = Task { @MainActor in
+            do {
+                let resolved = try await multiLinkSelection.resolve(profile, in: store)
+                try Task.checkCancellation()
+                multiLinkSelectionTask = nil
+                connectResolvedTunnel(using: resolved, resetCaptchaRecoveryState: resetCaptchaRecoveryState)
+            } catch {
+                guard !Task.isCancelled else { return }
+                multiLinkSelectionTask = nil
+                isPreparingTunnelStart = false
+                vpnStatus = .disconnected
+                if !(error is CancellationError) { showAlert(title: "Connection Failed", message: error.localizedDescription) }
+            }
+        }
+    }
+
+    private func connectResolvedTunnel(using profile: VPNProfile, resetCaptchaRecoveryState: Bool) {
         if resetCaptchaRecoveryState {
             captchaRecoveryRestartCount = 0
             clearCaptchaRecoveryRequest()

@@ -91,9 +91,11 @@ class MainActivity : ComponentActivity() {
         var subscriptionErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var deleteSubscription by remember { mutableStateOf<ClientSubscriptionRecord?>(null) }
         var selected by remember { mutableStateOf("") }
+        val multiLinkSelection = remember { MultiLinkSelection() }
+        var automaticSubscriptions by remember { mutableStateOf<Set<String>>(emptySet()) }
         var theme by remember { mutableStateOf(store.theme()) }
         var loadError by remember { mutableStateOf<String?>(null) }
-        fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId(); subscriptions = store.subscriptions() }.onFailure { loadError = appText(R.string.vault_open_failed) } }
+        fun reload() { runCatching { profiles = store.profiles(); selected = store.selectedId(); subscriptions = store.subscriptions(); automaticSubscriptions = store.automaticSubscriptions() }.onFailure { loadError = appText(R.string.vault_open_failed) } }
         DisposableEffect(Unit) {
             nearby.importProfile = { config -> store.save(config); reload() }
             onDispose { nearby.importProfile = null }
@@ -142,6 +144,7 @@ class MainActivity : ComponentActivity() {
         var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
         var pendingInstallPath by rememberSaveable { mutableStateOf<String?>(null) }
         val busy = state.phase == ConnectionPhase.CONNECTING || state.phase == ConnectionPhase.CONNECTED
+        LaunchedEffect(busy, state.clientId) { if (busy) multiLinkSelection.cancel(); reload() }
         fun notify(message: String) { scope.launch { snackbar.showSnackbar(message) } }
         fun checkUpdates(manual: Boolean) {
             if (checkingUpdate || downloadingUpdate) return
@@ -268,8 +271,20 @@ class MainActivity : ComponentActivity() {
                         }
                         when (tab) {
                             0 -> HomeScreen(state, current, onConnect = { if (busy) stop() else current?.let { connect(it.id) } ?: run { importing = true } },
-                                onClients = { if (profiles.isEmpty()) importing = true else tab = 1 }, onAdd = { importing = true })
-                            1 -> ClientsScreen(profiles, selected, state, onSelect = { id -> store.select(id); reload() }, onAdd = { importing = true },
+                                onClients = { if (profiles.isEmpty()) importing = true else tab = 1 }, onAdd = { importing = true }, multiLink = {
+                                    current?.takeIf { it.subscriptionId != null }?.let { profile ->
+                                        MultiLinkServerPicker(profile, profiles.filter { it.subscriptionId == profile.subscriptionId },
+                                            profile.subscriptionId in automaticSubscriptions, multiLinkSelection, busy,
+                                            onAutomatic = { runCatching { store.setAutomatic(profile.subscriptionId!!, true); reload() }.onFailure { notify(appText(R.string.client_save_failed)) } },
+                                            onSelect = { p -> runCatching { store.selectManual(p.id); reload() }.onFailure { notify(appText(R.string.client_save_failed)) } },
+                                            onRefresh = { scope.launch { multiLinkSelection.refresh(profiles.filter { it.subscriptionId == profile.subscriptionId }, force = true) } })
+                                    }
+                                })
+                            1 -> ClientsScreen(profiles, selected, state, onSelect = { id ->
+                                if (busy) notify(appText(R.string.client_disconnect_first))
+                                else runCatching { store.selectManual(id); reload() }
+                                    .onFailure { notify(appText(R.string.client_save_failed)) }
+                            }, onAdd = { importing = true },
                                 onEdit = { p -> if (p.subscriptionId != null) { tab = 2; notify(appText(R.string.multilink_managed_hint)) } else if (state.clientId == p.id && busy) notify(appText(R.string.client_disconnect_first)) else { editId = p.id; editor = JSONObject(p.config) } }, onDelete = { p -> if (p.subscriptionId != null) deleteSubscription = subscriptions.firstOrNull { it.id == p.subscriptionId } else delete = p },
                                 onExport = { p -> exported = p.config; export.launch("vbridge-client.json") })
                             2 -> MultiLinksScreen(subscriptions, profiles, subscriptionBusy, subscriptionErrors,

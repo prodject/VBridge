@@ -64,7 +64,13 @@ class ConnectorVpnService : VpnService() {
         try {
             currentCoroutineContext().ensureActive()
             val store = ClientStore.get(this)
-            val profile = store.profiles().firstOrNull { it.id == id } ?: error(appText(R.string.vpn_select_client))
+            val requestedProfile = store.profiles().firstOrNull { it.id == id } ?: error(appText(R.string.vpn_select_client))
+            val choosing = requestedProfile.subscriptionId?.let { store.isAutomatic(it) } == true
+            publish(VpnState(ConnectionPhase.CONNECTING, id, appText(if (choosing) R.string.multilink_selecting else R.string.vpn_getting_access), target = requestedProfile.workers))
+            val resolvedId = MultiLinkSelection().resolve(requestedProfile, store)
+            currentCoroutineContext().ensureActive()
+            val profile = store.profiles().firstOrNull { it.id == resolvedId } ?: error(appText(R.string.vpn_select_client))
+            publish(VpnState(ConnectionPhase.CONNECTING, profile.id, appText(R.string.vpn_getting_access), target = profile.workers))
             if (profile.usesDION) {
                 check(store.dion().isNotBlank()) { appText(R.string.vpn_dion_sign_in) }
                 Mobile.setDIONAuthorization(store.dion(), object : AuthorizationStore {
@@ -72,9 +78,8 @@ class ConnectorVpnService : VpnService() {
                 })
             }
             val config = JSONObject(profile.config).put("cookie", store.cookie()).toString()
-            publish(VpnState(ConnectionPhase.CONNECTING, id, appText(R.string.vpn_getting_access), target = profile.workers))
             ConnectorState.log(appText(R.string.vpn_connect_log, profile.name, profile.mode))
-            foreground(appText(R.string.vpn_connect_profile, profile.name), id)
+            foreground(appText(R.string.vpn_connect_profile, profile.name), profile.id)
             // Assignment is synchronous, so cancellation cannot orphan a native session.
             native = Mobile.newSession(config, object : Observer {
                 override fun protect(fd: Long): Boolean = this@ConnectorVpnService.protect(fd.toInt())
@@ -107,8 +112,8 @@ class ConnectorVpnService : VpnService() {
             tun = builder.establish() ?: error(appText(R.string.vpn_interface_failed))
             native.attach(tun.fd.toLong())
             val started = System.currentTimeMillis()
-            publish(VpnState(ConnectionPhase.CONNECTED, id, appText(R.string.vpn_secure), target = profile.workers, since = started))
-            foreground(appText(R.string.vpn_connected_profile, profile.name), id, started)
+            publish(VpnState(ConnectionPhase.CONNECTED, profile.id, appText(R.string.vpn_secure), target = profile.workers, since = started))
+            foreground(appText(R.string.vpn_connected_profile, profile.name), profile.id, started)
             ConnectorState.log(appText(R.string.vpn_connected))
             val session = native
             callback = object : ConnectivityManager.NetworkCallback() {
@@ -134,11 +139,11 @@ class ConnectorVpnService : VpnService() {
                     lastCallUrl = callUrl
                     ConnectorState.log("Using DION Call, URL Call: $callUrl")
                 }
-                publish(VpnState(ConnectionPhase.CONNECTED, id, appText(R.string.vpn_secure), stats.optLong("up"), stats.optLong("down"),
+                publish(VpnState(ConnectionPhase.CONNECTED, profile.id, appText(R.string.vpn_secure), stats.optLong("up"), stats.optLong("down"),
                     stats.optInt("workers"), stats.optInt("target"), started))
                 if (++notificationTick % 5 == 0 && generation.get() == request) {
                     val traffic = "↓ ${Formatter.formatShortFileSize(this, stats.optLong("down"))}  ·  ↑ ${Formatter.formatShortFileSize(this, stats.optLong("up"))}"
-                    foreground(appText(R.string.vpn_connected_profile, profile.name), id, started, traffic, updateOnly = true)
+                    foreground(appText(R.string.vpn_connected_profile, profile.name), profile.id, started, traffic, updateOnly = true)
                 }
                 delay(1000)
             }

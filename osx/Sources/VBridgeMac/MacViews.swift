@@ -134,6 +134,11 @@ struct MacRootView: View {
                         Button("Choose") { page = .profiles }.buttonStyle(.glass).disabled(engine.active)
                     }
                 }.padding(20).background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 22))
+                if store.current?.subId != nil {
+                    MultiLinkServerPicker(store: store.library, selection: store.multiLinkSelection, locked: engine.active)
+                        .padding(.horizontal, 20).padding(.vertical, 6)
+                        .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
+                }
                 HStack(spacing: 16) {
                     metric("Downloaded", value: ByteCountFormatter.string(fromByteCount: engine.downloaded, countStyle: .binary), icon: "arrow.down.left")
                     metric("Uploaded", value: ByteCountFormatter.string(fromByteCount: engine.uploaded, countStyle: .binary), icon: "arrow.up.right")
@@ -158,7 +163,10 @@ struct MacRootView: View {
                             }
                             Spacer()
                             if store.selected == profile.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.indigo) }
-                            Button("Use") { store.selected = profile.id }.disabled(engine.active)
+                            Button("Use") {
+                                store.selected = profile.id
+                                if let subID = profile.subId, store.error == nil { store.multiLinkSelection.setAutomatic(false, for: subID) }
+                            }.disabled(engine.active)
                             Menu {
                                 Button("Edit") { editing = profile }.disabled(engine.active || profile.subId != nil)
                                 if profile.subId != nil { Button("Manage Multi-Link") { page = .multiLinks } }

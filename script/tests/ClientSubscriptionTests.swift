@@ -19,6 +19,29 @@ enum ClientSubscriptionBridge {
     }
 }
 
+enum MultiLinkProbeBridge {
+    static func measure(_ targets: [MultiLinkProbeTarget]) async throws -> [MultiLinkProbeSample] {
+        fatalError("Unexpected live probe")
+    }
+}
+
+private actor CountingProbe {
+    var calls = 0
+    func measure(_ targets: [MultiLinkProbeTarget]) -> [MultiLinkProbeSample] {
+        calls += 1
+        return targets.map { MultiLinkProbeSample(id: $0.id, latencyMs: $0.host == "fast.example" ? 42 : 61, status: "ok") }
+    }
+}
+
+private actor SuspendedProbe {
+    var continuation: CheckedContinuation<[MultiLinkProbeSample], Never>?
+    func measure() async -> [MultiLinkProbeSample] {
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func pending() -> Bool { continuation != nil }
+    func finish(_ samples: [MultiLinkProbeSample]) { continuation?.resume(returning: samples); continuation = nil }
+}
+
 private actor SuspendedFetch {
     var continuation: CheckedContinuation<ClientSubscriptionResult, Error>?
     func fetch() async throws -> ClientSubscriptionResult {
@@ -39,6 +62,7 @@ struct ClientSubscriptionTests {
 
     @MainActor
     static func main() async throws {
+        try await testServerSelection()
         let suite = "vbridge.client-sub-tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -135,6 +159,64 @@ struct ClientSubscriptionTests {
         do { _ = try repository.load(); fatalError("Corrupt library accepted") } catch { }
         precondition(defaults.data(forKey: "vpnProfiles") != nil)
         cached.etag = nil
-        print("Client subscriptions: migration rollback, stable IDs, DION mapping, token transactions, cache safety, expiry and cancellation passed")
+        print("Client subscriptions: migration rollback, stable IDs, DION mapping, token transactions, cache safety, expiry, cancellation and multi-link server selection passed")
+    }
+
+    @MainActor
+    static func testServerSelection() async throws {
+        let suite = "vbridge.selection-tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vault = LibraryVault()
+        let store = ProfileStore(repository: ProfileLibraryRepository(vault: vault, defaults: defaults), deleteLegacyToken: { _ in })
+        var slow = VPNProfile(name: "🇫🇮 Finland", transportMode: .csqtt, peerAddr: "slow.example:48123")
+        var fast = VPNProfile(name: "🇩🇪 Germany", transportMode: .srtp, peerAddr: "fast.example:57000")
+        slow.subId = "group"; fast.subId = "group"
+        let manual = VPNProfile(name: "Manual", peerAddr: "manual.example:1234")
+        try store.commit(ProfileLibraryState(profiles: [slow, fast, manual], selectedProfileID: slow.id))
+        let probe = CountingProbe()
+        let selector = MultiLinkSelectionController(defaults: defaults, probe: { await probe.measure($0) })
+        precondition(!selector.isAutomatic("group") && !selector.isAutomatic(nil))
+        selector.setAutomatic(true, for: "group")
+        precondition(MultiLinkSelectionController(defaults: defaults).isAutomatic("group"))
+        let resolved = try await selector.resolve(slow, in: store)
+        precondition(resolved.id == fast.id && store.selectedProfileID == fast.id)
+        _ = try await selector.resolve(fast, in: store)
+        let cachedCalls = await probe.calls
+        precondition(cachedCalls == 1)
+        let tie = [slow.id.uuidString: MultiLinkProbeSample(id: slow.id.uuidString, latencyMs: 42, status: "ok"),
+                   fast.id.uuidString: MultiLinkProbeSample(id: fast.id.uuidString, latencyMs: 42, status: "ok"),
+                   manual.id.uuidString: MultiLinkProbeSample(id: manual.id.uuidString, latencyMs: 1, status: "ok")]
+        precondition(MultiLinkSelectionController.best(in: [slow, fast], preferred: slow.id, samples: tie)?.id == slow.id)
+        precondition(MultiLinkSelectionController.best(in: [slow], preferred: slow.id, samples: [:]) == nil)
+        let noReply = MultiLinkSelectionController(defaults: defaults, probe: { $0.map { MultiLinkProbeSample(id: $0.id, status: "no_reply") } })
+        let fallback = try await noReply.resolve(fast, in: store)
+        precondition(fallback.id == fast.id)
+        var changed = fast; changed.peerAddr = "new.example:57000"
+        var state = store.library; state.profiles[1] = changed; try store.commit(state)
+        precondition(selector.sample(for: changed) == nil)
+        _ = try await selector.resolve(changed, in: store)
+        let refreshedCalls = await probe.calls
+        precondition(refreshedCalls == 2)
+        // A failed secure write must not change the selected server.
+        state = store.library; state.selectedProfileID = slow.id; state.profiles[1] = fast; try store.commit(state)
+        let before = vault.data
+        vault.failWrite = true
+        do { _ = try await selector.resolve(slow, in: store); fatalError("Selection should fail atomically") } catch { }
+        precondition(store.selectedProfileID == slow.id && vault.data == before)
+        vault.failWrite = false
+        // Late probe results cannot select a deleted subscription or another group.
+        let gate = SuspendedProbe()
+        let delayed = MultiLinkSelectionController(defaults: defaults, probe: { _ in await gate.measure() })
+        let selection = Task { try await delayed.resolve(slow, in: store) }
+        while !(await gate.pending()) { await Task.yield() }
+        try store.removeSubscription("group")
+        await gate.finish(Array(tie.values))
+        do { _ = try await selection.value; fatalError("Deleted group was selected") } catch is CancellationError { }
+        precondition(store.selectedProfileID == manual.id && store.profiles == [manual])
+        let ipv6 = VPNProfile(peerAddr: "[2001:db8::1]:57000")
+        precondition(MultiLinkProbeTarget(ipv6).host == "2001:db8::1")
+        selector.setAutomatic(false, for: "group")
+        precondition(!selector.isAutomatic("group"))
     }
 }

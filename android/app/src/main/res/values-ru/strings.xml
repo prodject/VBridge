@@ -278,4 +278,13 @@
     <string name="multilink_failed">Не удалось обновить мультиссылку. Проверьте адрес, подключение и сервер. Сохранённые профили не изменены.</string>
     <string name="multilink_manage">Управление мультиссылкой</string>
     <string name="multilink_managed_hint">Этот профиль обновляется вместе с мультиссылкой. Изменения доступны в разделе мультиссылок.</string>
+    <string name="multilink_auto">Автовыбор</string>
+    <string name="multilink_choose_server">Выбрать сервер мультиссылки</string>
+    <string name="multilink_selecting">Выбираем самый быстрый сервер…</string>
+    <string name="multilink_latency">%1$d мс</string>
+    <string name="multilink_no_reply">Нет ответа</string>
+    <string name="multilink_ping_unavailable">Недоступно</string>
+    <string name="multilink_refresh_ping">Обновить задержку</string>
+    <string name="multilink_disconnect_change">Отключитесь, чтобы сменить сервер.</string>
+    <string name="multilink_ping_hint">Минимальная задержка перед подключением. ICMP может блокироваться; если ответов нет, остаётся выбранный сервер.</string>
 </resources>

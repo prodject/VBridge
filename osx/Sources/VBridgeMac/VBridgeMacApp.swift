@@ -7,6 +7,15 @@ import SwiftUI
     let engine = MacEngine()
     let updates = MacUpdates()
     static let shared = MacWorkspace()
+
+    init() {
+        let store = self.store
+        engine.resolveProfile = { [weak store] profile in
+            guard let store else { throw CancellationError() }
+            if !store.multiLinkSelection.isAutomatic(profile.subId) { store.multiLinkSelection.cancel() }
+            return try await store.multiLinkSelection.resolve(profile, in: store.library)
+        }
+    }
 }
 
 @MainActor final class MacLifecycle: NSObject, NSApplicationDelegate {

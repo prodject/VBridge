@@ -31,7 +31,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@Composable internal fun HomeScreen(state: VpnState, profile: ClientProfile?, onConnect: () -> Unit, onClients: () -> Unit, onAdd: () -> Unit) {
+@Composable internal fun HomeScreen(state: VpnState, profile: ClientProfile?, onConnect: () -> Unit, onClients: () -> Unit, onAdd: () -> Unit,
+    multiLink: @Composable () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     val display = LocalConnectorDisplay.current
     val large = display.largePortrait
@@ -65,7 +66,7 @@ import java.util.Locale
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text(if (connected) appText(R.string.connected) else if (connecting) appText(R.string.connecting) else appText(R.string.connect_action), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (large) 24.sp else 18.sp)
+            Text(if (connected) appText(R.string.connected) else if (connecting) state.message else appText(R.string.connect_action), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (large) 24.sp else 18.sp)
             Text(if (connecting) appText(R.string.connection_cancel_hint) else if (connected) duration(now - state.since) else appText(R.string.secure_tunnel_hint), color = Color(0xFFC6B6DD), fontSize = if (large) 16.sp else 12.sp, modifier = Modifier.padding(top = 7.dp))
         }
         if (state.phase == ConnectionPhase.FAILED) Card(colors = CardDefaults.cardColors(containerColor = colors.errorContainer), shape = RoundedCornerShape(20.dp)) {
@@ -88,6 +89,7 @@ import java.util.Locale
                 Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
             }
         }
+        multiLink()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatCard(appText(R.string.traffic_downloaded), if (connected) bytes(state.down) else "—", Icons.Rounded.SouthWest, Modifier.weight(1f))
             StatCard(appText(R.string.traffic_uploaded), if (connected) bytes(state.up) else "—", Icons.Rounded.NorthEast, Modifier.weight(1f))
