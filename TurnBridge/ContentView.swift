@@ -964,14 +964,6 @@ struct ContentView: View {
                     .foregroundColor(toolbarForegroundColor())
             }
 
-            Button(action: {
-                showDeploySheet = true
-            }) {
-                Image(systemName: "server.rack")
-                    .font(.title3)
-                    .foregroundColor(toolbarForegroundColor())
-            }
-
             NavigationLink(destination: GlobalSettingsView()) {
                 Image(systemName: "gearshape.fill")
                     .font(.title3)

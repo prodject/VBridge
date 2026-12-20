@@ -1118,6 +1118,12 @@ struct GlobalSettingsView: View {
                 }
             }
 
+            Section {
+                NavigationLink(destination: ServerAdminView()) {
+                    Label("Server", systemImage: "server.rack")
+                }
+            }
+
             Section(header: Text("Routing")) {
                 Toggle(isOn: Binding(
                     get: { bypassVPNTunnel },
