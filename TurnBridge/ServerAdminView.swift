@@ -1,35 +1,30 @@
 import SwiftUI
 
 struct ServerAdminView: View {
+    enum Destination: String, Identifiable {
+        case management, multiLink
+        var id: String { rawValue }
+    }
+
+    let destination: Destination
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
-        List {
-            Section {
-                NavigationLink(destination: ServerCatalogManagementView()) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Management")
-                            Text("Deploy, clients, backups and server settings")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "server.rack")
-                    }
+        NavigationStack {
+            Group {
+                switch destination {
+                case .management:
+                    ServerCatalogManagementView()
+                case .multiLink:
+                    MultiLinkAdminView()
                 }
-                NavigationLink(destination: MultiLinkAdminView()) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Multi-Link")
-                            Text("Prepare a shared list of servers")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "link")
-                    }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
-        .navigationTitle("Server")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

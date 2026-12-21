@@ -2,7 +2,8 @@
 
 ## Current stage: VPS catalog and client selection
 
-Settings → Server exposes Management and Multi-Link. Management lists saved VPS
+The server icon in the iOS home toolbar opens a menu with Management and
+Multi-Link. Management opens a sheet listing saved VPS
 records (add, rename, remove) and opens the existing Deploy controls for a selected
 server, including client/backup/outbound screens. Each record has a stable UUID
 and its own complete Deploy workspace. Automatic server-update prompts still open
@@ -84,7 +85,7 @@ reconcile its outcome.
 ## Client import and synchronization (iOS)
 
 Paste or scan any HTTP(S) subscription URL, import a text file containing it,
-or use Add Configuration → Multi-Link URL / Settings → Multi-Links. Imported
+or use Add Configuration → Multi-Link URL. Imported
 servers appear as a group in the existing profile picker, with a Multi-Link icon.
 The client management page shows the URL, server list/count, expiry, server update
 and last successful sync, with manual refresh and local subscription removal.

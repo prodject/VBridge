@@ -451,6 +451,7 @@ struct ContentView: View {
     @State private var settingsSheet: SettingsSheet?
     @State private var showSplitTunnelSheet = false
     @State private var showDeploySheet = false
+    @State private var serverAdminDestination: ServerAdminView.Destination?
     @State private var showWDTTServerUpdatePrompt = false
     @StateObject private var captchaBridge = CaptchaBridge()
     @State private var didCheckForUpdates = false
@@ -556,6 +557,9 @@ struct ContentView: View {
                 NavigationStack {
                     DeployView()
                 }
+            }
+            .sheet(item: $serverAdminDestination) { destination in
+                ServerAdminView(destination: destination)
             }
             .sheet(item: $captchaBridge.activeRequest, onDismiss: {
                 captchaBridge.clear()
@@ -993,7 +997,25 @@ struct ContentView: View {
                     .foregroundColor(toolbarForegroundColor())
             }
 
-            NavigationLink(destination: GlobalSettingsView(profileStore: store, subscriptionController: clientSubscriptions)) {
+            Menu {
+                Button {
+                    serverAdminDestination = .management
+                } label: {
+                    Label("Management", systemImage: "server.rack")
+                }
+                Button {
+                    serverAdminDestination = .multiLink
+                } label: {
+                    Label("Multi-Link", systemImage: "link")
+                }
+            } label: {
+                Image(systemName: "server.rack")
+                    .font(.title3)
+                    .foregroundColor(toolbarForegroundColor())
+            }
+            .accessibilityLabel("Server")
+
+            NavigationLink(destination: GlobalSettingsView()) {
                 Image(systemName: "gearshape.fill")
                     .font(.title3)
                     .foregroundColor(toolbarForegroundColor())
